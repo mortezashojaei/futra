@@ -1,4 +1,4 @@
-// The 60-second MarketForge demo:  npx tsx examples/demo.ts
+// The 60-second Futra demo:  npx tsx examples/demo.ts
 //
 // Forks the live Jupiter Perps JLP pool, opens a real 10x SOL short through Jupiter's own
 // request -> keeper flow, asks the program where it will liquidate, pumps SOL, watches the

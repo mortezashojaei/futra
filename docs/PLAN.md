@@ -30,7 +30,7 @@ impersonation, and synthetic oracle writes with provenance.
 
 ## Next (ordered by value per effort)
 
-1. **Live-position discovery**: `marketforge positions --owner <wallet>` via `getProgramAccounts`
+1. **Live-position discovery**: `futra positions --owner <wallet>` via `getProgramAccounts`
    memcmp on `Position.owner` (needs an RPC that allows gPA).
 2. **Pool-wide stress test**: load all open positions, apply a price path, and report which the
    program liquidates and in what order, plus JLP AUM impact. This is the most requested risk
@@ -39,7 +39,7 @@ impersonation, and synthetic oracle writes with provenance.
    reports instead of inferring from balance changes.
 4. **Limit orders and TP/SL** (`instantCreateLimitOrder`, `instantCreateTpsl`) with a keeper
    emulator that triggers them as prices cross.
-5. **Surfpool bridge**: export a MarketForge snapshot as Surfpool account overrides, so a UI or
+5. **Surfpool bridge**: export a Futra snapshot as Surfpool account overrides, so a UI or
    wallet can point at a surfnet showing the same scenario.
 6. **MCP server**: wrap the CLI verbs as tools for agents (the JSON output is already
    machine-ready).

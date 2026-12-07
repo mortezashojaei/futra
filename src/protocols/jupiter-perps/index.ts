@@ -24,7 +24,7 @@ export const JLP_POOL = new PublicKey('5BUwFW4nRbftYTDMbgxykoFWqWHPzahFSNAaaaJtV
 /**
  * Keeper wallets observed filling and liquidating positions on mainnet (December 2026).
  * The program checks its keeper allowlist internally (not in an account), so a fork can only
- * fill requests by impersonating one of these. Override with MARKETFORGE_JUP_KEEPER if rotated.
+ * fill requests by impersonating one of these. Override with FUTRA_JUP_KEEPER if rotated.
  */
 export const KNOWN_KEEPERS = [
   new PublicKey('H3dDE6K6uqBp5kBKctH6w8hzpV5eAmxUiqvcdHxuE9i4'),
@@ -114,7 +114,7 @@ export class JupiterPerps {
     this.perpetuals = pda([Buffer.from('perpetuals')]);
     this.eventAuthority = pda([Buffer.from('__event_authority')]);
     this.transferAuthority = pda([Buffer.from('transfer_authority')]);
-    this.keeper = process.env.MARKETFORGE_JUP_KEEPER ? new PublicKey(process.env.MARKETFORGE_JUP_KEEPER) : KNOWN_KEEPERS[0];
+    this.keeper = process.env.FUTRA_JUP_KEEPER ? new PublicKey(process.env.FUTRA_JUP_KEEPER) : KNOWN_KEEPERS[0];
     fork.errors.register(IDL.errors);
   }
 
@@ -526,7 +526,7 @@ export class JupiterPerps {
       if (e instanceof TxError && e.result.error?.name === 'InvalidKeeper') {
         throw new Error(
           `Jupiter Perps rejected keeper ${this.keeper.toBase58()} (InvalidKeeper). Keepers may have rotated: ` +
-            'find the signer of a recent increasePosition4 transaction and set MARKETFORGE_JUP_KEEPER.',
+            'find the signer of a recent increasePosition4 transaction and set FUTRA_JUP_KEEPER.',
         );
       }
       throw e;

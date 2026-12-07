@@ -1,17 +1,17 @@
-MarketForge
-Copyright 2026 MarketForge contributors. Licensed under the Apache License, Version 2.0.
+Futra
+Copyright 2026 Futra contributors. Licensed under the Apache License, Version 2.0.
 
 Third-party material:
 
 - src/protocols/jupiter-perps/idl.json is derived from the Jupiter Perpetuals Anchor IDL published
   in https://github.com/julianfssen/jupiter-perps-anchor-idl-parsing (no license file at the time of
-  copying, commit 630cfd7). MarketForge added the `closePositionRequest3` instruction, reconstructed
+  copying, commit 630cfd7). Futra added the `closePositionRequest3` instruction, reconstructed
   from mainnet transactions. Jupiter Perpetuals is a product of Jupiter; this project is not
   affiliated with or endorsed by Jupiter.
 
 - src/protocols/world/layout.ts describes World's `prediCt` program, which publishes no IDL; the
-  layout was reconstructed by MarketForge from public mainnet data. World is a product of its
+  layout was reconstructed by Futra from public mainnet data. World is a product of its
   respective owners; this project is not affiliated with or endorsed by World.
 
-- Snapshot files produced by MarketForge contain program binaries (Jupiter Perpetuals, World) and
+- Snapshot files produced by Futra contain program binaries (Jupiter Perpetuals, World) and
   mainnet account data fetched by the user. This repository does not distribute them.

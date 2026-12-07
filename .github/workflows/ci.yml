@@ -10,7 +10,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
-      # Integration tests fork mainnet once; set MARKETFORGE_RPC_URL as a secret for reliability.
+      # Integration tests fork mainnet once; set FUTRA_RPC_URL as a secret for reliability.
       - run: npm test
         env:
-          MARKETFORGE_RPC_URL: ${{ secrets.MARKETFORGE_RPC_URL }}
+          FUTRA_RPC_URL: ${{ secrets.FUTRA_RPC_URL }}

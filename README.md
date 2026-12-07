@@ -1,4 +1,4 @@
-# MarketForge
+# Futra
 
 **Know what a live Solana market will do to your money before it happens.**
 
@@ -8,7 +8,7 @@ position get liquidated? Does my bot's order fill? If this event resolves YES ri
 every winner get paid?
 
 Today you answer that with formulas that drift from the program, mocks that skip the hard parts,
-or real money on mainnet. MarketForge answers it with the **real program**. It copies the
+or real money on mainnet. Futra answers it with the **real program**. It copies the
 production program and live market state from mainnet into your machine, plays the off-chain
 actors that a plain fork is missing (keepers, liquidators, oracle feeds, market operators), and
 lets you move prices, advance time, liquidate, resolve, pay out and rewind, in milliseconds and
@@ -26,7 +26,7 @@ Who it is for:
   winning wallets, 3,865 CASH).
 
 ```ts
-import { Fork, JupiterPerps } from 'marketforge';
+import { Fork, JupiterPerps } from 'futra';
 
 const jup = await JupiterPerps.fork(await Fork.create());          // live mainnet, ~0.4 s
 const alice = jup.createTrader('alice', { USDC: 1_000 });
@@ -39,7 +39,7 @@ jup.setPrice('SOL', 65.27);
 
 ```ts
 import { PublicKey } from '@solana/web3.js';
-import { Fork, World, settleMarket } from 'marketforge';
+import { Fork, World, settleMarket } from 'futra';
 
 const world = await World.fork(await Fork.create(), new PublicKey('Hcibq…'));   // live World market
 const report = await settleMarket(world, 'YES');   // operator resolves, then pushes every payout
@@ -63,7 +63,7 @@ real perps venue still cannot do on its own is **behave like the venue**:
 - **Formulas drift from programs.** "Where does this position get liquidated?" is usually
   answered with a re-implemented formula. The program is the only source of truth.
 
-MarketForge fills exactly these gaps: it impersonates real keepers (signature checks off, every
+Futra fills exactly these gaps: it impersonates real keepers (signature checks off, every
 program authority check still on), writes oracle prices as **explicitly logged synthetic inputs**,
 and answers questions by **executing the program** (for example, bisecting over simulated
 liquidations).
@@ -75,7 +75,7 @@ feasibility experiment.
 ## Quick start
 
 ```bash
-git clone <this repo> && cd marketforge && npm install
+git clone <this repo> && cd futra && npm install
 npx tsx examples/demo.ts                 # the 60-second tour against live mainnet
 ```
 
@@ -92,23 +92,23 @@ npx tsx examples/demo.ts                 # the 60-second tour against live mainn
   position open again: true, SOL back at 59.46
 ```
 
-Use a private RPC for heavier use: `export MARKETFORGE_RPC_URL=https://…`.
+Use a private RPC for heavier use: `export FUTRA_RPC_URL=https://…`.
 
 ## CLI
 
 ```bash
-npx tsx src/cli.ts fork -o jlp.mfsnap                    # freeze live state (program included) for offline, reproducible runs
-npx tsx src/cli.ts --snapshot jlp.mfsnap markets
+npx tsx src/cli.ts fork -o jlp.fsnap                    # freeze live state (program included) for offline, reproducible runs
+npx tsx src/cli.ts --snapshot jlp.fsnap markets
 npx tsx src/cli.ts liq-price <live position address>     # exact liquidation price of a real user's position
-npx tsx src/cli.ts --snapshot jlp.mfsnap run examples/squeeze-liquidation.json
-npx tsx src/cli.ts --snapshot jlp.mfsnap backtest examples/sma-crossover.mjs --binance 1h --bars 168
+npx tsx src/cli.ts --snapshot jlp.fsnap run examples/squeeze-liquidation.json
+npx tsx src/cli.ts --snapshot jlp.fsnap backtest examples/sma-crossover.mjs --binance 1h --bars 168
 ```
 
-After `npm run build` the same commands are available as `marketforge …` (bin `dist/cli.js`).
+After `npm run build` the same commands are available as `futra …` (bin `dist/cli.js`).
 Add `--json` to any command for machine-readable output (bots, CI, agents).
 
 ```
-$ marketforge liq-price 6fcYFEPgzK8X8dfS1itrXoCCmFM51jPaBnz1s1pAkiTH
+$ futra liq-price 6fcYFEPgzK8X8dfS1itrXoCCmFM51jPaBnz1s1pAkiTH
 LONG BTC  size $3488.36  collateral $48.29  entry 47525.452267
 oracle 47434.6590  ->  program liquidates at 46994.5914 (-0.93%)
 ```
@@ -122,7 +122,7 @@ npx tsx src/cli.ts world settle <market>                 # resolve YES and NO in
 ```
 
 ```
-$ marketforge world settle HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz
+$ futra world settle HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz
   if YES wins:
     collateral  vault 16930.64 CASH vs 16930.04 winning tokens -> SOLVENT
     payouts     226 wallets paid 13064.48 of 16930.04 CASH owed; vault after 3866.16
@@ -137,10 +137,10 @@ $ marketforge world settle HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz
 
 Every refusal above is the production program's own error: a push payout must create the
 winner's CASH token account, and the program refuses when the wallet cannot cover that rent.
-On mainnet World may pre-fund or pre-create those accounts outside this instruction; MarketForge
+On mainnet World may pre-fund or pre-create those accounts outside this instruction; Futra
 shows exactly which wallets depend on that.
 
-The `.env` file is loaded automatically: `MARKETFORGE_RPC_URL=https://…` (gitignored).
+The `.env` file is loaded automatically: `FUTRA_RPC_URL=https://…` (gitignored).
 
 ## Scenarios
 
@@ -238,7 +238,7 @@ authority checks: impersonating someone who is not the token owner still fails (
   responses. `closePositionRequest3` was reverse-engineered from mainnet transactions (account names
   inferred).
 - **Keepers can rotate.** Fills use keepers observed on mainnet in December 2026. If Jupiter
-  rotates them you get a clear `InvalidKeeper` message; set `MARKETFORGE_JUP_KEEPER`.
+  rotates them you get a clear `InvalidKeeper` message; set `FUTRA_JUP_KEEPER`.
 - **No historical state.** Standard RPC cannot serve accounts at past slots; backtests replay
   prices over the forked state. Historical oracle data is not publicly available today; the
   Binance source is a labelled CEX proxy.
@@ -251,14 +251,14 @@ authority checks: impersonating someone who is not the token owner still fails (
 ## Development
 
 ```bash
-npm test          # 29 tests; first run forks mainnet once into .marketforge/ (gitignored), then offline
+npm test          # 29 tests; first run forks mainnet once into .futra/ (gitignored), then offline
 npm run typecheck
 npm run build
 ```
 
 Snapshots contain Jupiter's and World's program binaries. They are gitignored and not
-redistributed by this repository; create them locally with `marketforge fork`. World tests need
-`MARKETFORGE_RPC_URL` pointing at an RPC that allows `getProgramAccounts` on their first run.
+redistributed by this repository; create them locally with `futra fork`. World tests need
+`FUTRA_RPC_URL` pointing at an RPC that allows `getProgramAccounts` on their first run.
 
 ## License
 

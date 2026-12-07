@@ -5,7 +5,7 @@ import type { Fork } from '../../core/fork.js';
  * Doves `AgPriceFeed` account (owner DoVEsk76QybCEHQGzkvYPWLQu9gzNoZZZt3TPiL597e), the price
  * Jupiter Perps reads for every custody. On mainnet keepers refresh it with Pyth Lazer-signed
  * messages verified by the Ed25519 precompile in the same transaction as each fill. Those
- * signatures cannot be produced locally, so MarketForge writes the price fields directly.
+ * signatures cannot be produced locally, so Futra writes the price fields directly.
  *
  * Layout (Anchor, from the Doves IDL): 8 discriminator | mint 32 | edgeFeed 32 | clFeed 32 |
  * pythFeed 32 | pythFeedId 32 | price u64 @168 | expo i8 @176 | timestamp i64 @177 | ...

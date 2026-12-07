@@ -4,7 +4,7 @@ export interface DecodedError {
   /** Error name from the program IDL or Anchor log line (e.g. `InvalidKeeper`). */
   name?: string;
   message: string;
-  /** Index of the failing instruction, counting the compute-budget instruction MarketForge prepends. */
+  /** Index of the failing instruction, counting the compute-budget instruction Futra prepends. */
   instruction?: number;
 }
 

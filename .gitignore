@@ -1,6 +1,6 @@
 node_modules
 dist
-.marketforge
-*.mfsnap
+.futra
+*.fsnap
 .scratch
 .env

@@ -9,13 +9,13 @@ import { MARKET, PROGRAM_ID, pubkeyAt } from '../src/protocols/world/layout.js';
 /**
  * Integration tests against World's original prediCt program.
  * The first run picks live markets from mainnet (needs an RPC that allows getProgramAccounts,
- * e.g. Helius via MARKETFORGE_RPC_URL in .env) and freezes them into .marketforge/ (gitignored).
+ * e.g. Helius via FUTRA_RPC_URL in .env) and freezes them into .futra/ (gitignored).
  * Later runs are offline and deterministic.
  */
-const CACHE = '.marketforge/test-world.mfsnap';
-const META = '.marketforge/test-world.json';
-const canFetch = !!process.env.MARKETFORGE_RPC_URL;
-const skip = !existsSync(CACHE) && (!canFetch || process.env.MARKETFORGE_SKIP_NETWORK === '1');
+const CACHE = '.futra/test-world.fsnap';
+const META = '.futra/test-world.json';
+const canFetch = !!process.env.FUTRA_RPC_URL;
+const skip = !existsSync(CACHE) && (!canFetch || process.env.FUTRA_SKIP_NETWORK === '1');
 
 interface Meta {
   standalone: string;
@@ -24,7 +24,7 @@ interface Meta {
 }
 
 async function prepare(): Promise<void> {
-  mkdirSync('.marketforge', { recursive: true });
+  mkdirSync('.futra', { recursive: true });
   const fork = await Fork.create();
   await fork.loadProgram(PROGRAM_ID);
   const candidates = await listMarkets(fork, 25);

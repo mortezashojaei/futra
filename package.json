@@ -1,5 +1,5 @@
 {
-  "name": "marketforge",
+  "name": "futra",
   "version": "0.1.0",
   "description": "Fork, manipulate and backtest real Solana markets locally — original protocol programs, in-process, deterministic.",
   "license": "Apache-2.0",
@@ -7,7 +7,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "bin": {
-    "marketforge": "dist/cli.js"
+    "futra": "dist/cli.js"
   },
   "files": [
     "dist",

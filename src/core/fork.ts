@@ -92,12 +92,12 @@ export class Fork {
   private constructor(rpcUrl: string, payer?: Keypair) {
     this.rpc = new Connection(rpcUrl, 'confirmed');
     this.svm = Fork.newVm();
-    this.payer = payer ?? Keypair.fromSeed(seed32('marketforge:payer'));
+    this.payer = payer ?? Keypair.fromSeed(seed32('futra:payer'));
     this.fundPayer();
   }
 
   static async create(opts: ForkOptions = {}): Promise<Fork> {
-    return new Fork(opts.rpcUrl || process.env.MARKETFORGE_RPC_URL || DEFAULT_RPC);
+    return new Fork(opts.rpcUrl || process.env.FUTRA_RPC_URL || DEFAULT_RPC);
   }
 
   private static newVm(): LiteSVM {
@@ -276,7 +276,7 @@ export class Fork {
 
   /** Deterministic keypair from a label, so scenario addresses (and PDAs) are reproducible. */
   keypair(label: string): Keypair {
-    return Keypair.fromSeed(seed32(`marketforge:${label}`));
+    return Keypair.fromSeed(seed32(`futra:${label}`));
   }
 
   // ---------------------------------------------------------------- time

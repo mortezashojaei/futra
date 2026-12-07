@@ -1,4 +1,4 @@
-# MarketForge research report (Phase 1 and Phase 2)
+# Futra research report (Phase 1 and Phase 2)
 
 Date of investigation: 2026-12-07. Mainnet slot range: 478,730,000 to 478,740,000.
 Everything below was verified by reading source code or by running code against mainnet state.
@@ -45,7 +45,7 @@ exposes `setAccount`, `getAccount`, `addProgram`, `setClock`, `warpToSlot`, `wit
 
 **Defect found:** `toBytes()` fails for any VM holding a program over 4 MiB
 (`Encoded sequence length exceeded preallocation limit of 4194304 bytes (needed 10485760 bytes)`).
-Jupiter Perps is 10.5 MB, so LiteSVM's native snapshot cannot be used. MarketForge snapshots at the
+Jupiter Perps is 10.5 MB, so LiteSVM's native snapshot cannot be used. Futra snapshots at the
 account level instead (restore takes about 11 ms). This should be reported upstream.
 
 ### Protocol-specific infrastructure
@@ -73,7 +73,7 @@ The gap that remains is narrower and more concrete:
    the program, not in any account, so no account cheat can fix it. Impersonation (sending as the
    keeper with signature verification off) can.
 2. **Questions only the program can answer.** "At what oracle price will the program liquidate this
-   live position now, including accrued borrow fees?" Formulas drift from programs. MarketForge
+   live position now, including accrued borrow fees?" Formulas drift from programs. Futra
    answers by bisecting over simulated `liquidateFullPosition4` calls.
 3. **Reproducibility and honesty.** CI-grade runs need offline, bit-identical replays, plus a record
    of every input that did *not* come from mainnet or from program execution.
@@ -157,8 +157,8 @@ liquidated position `DqQFZixtcqF2txJp7NkhuiZp6rgoVU1ZsYEv17SwfyQ1` (a SOL short 
 collateral). Traders, liquidation-alert bots, vaults hedging JLP exposure, and risk dashboards all
 need to know *where* such a position dies and *how* it behaves under a move. Today that means a
 formula that can silently drift from the program (fee models change: the IDL already carries both
-`tradeImpactFeeScalar` and a newer `priceImpactBuffer`). With MarketForge,
-`marketforge liq-price <position>` asks the production program directly in about a second.
+`tradeImpactFeeScalar` and a newer `priceImpactBuffer`). With Futra,
+`futra liq-price <position>` asks the production program directly in about a second.
 
 ## 5. What is impossible or impractical
 
@@ -166,7 +166,7 @@ formula that can silently drift from the program (fee models change: the IDL alr
   account those signatures produce. Any local price is therefore synthetic by construction.
 - **Historical account-state replay.** Standard RPC has no "account at slot N" (`getAccountInfo`
   only serves current state). Historical replay of pool state would need archival snapshots or a
-  Geyser/ledger replay pipeline. MarketForge implements *price-path replay on current state* and
+  Geyser/ledger replay pipeline. Futra implements *price-path replay on current state* and
   says so in every backtest report.
 - **Historical oracle prices.** Pyth Benchmarks' history endpoint returned 404 and Hermes required
   authentication (both checked 2026-12-07). The built-in historical source is Binance klines, used
@@ -195,7 +195,7 @@ claim.
 | `initialize_market` | `2323bdc19b30aacb` | operator | |
 | `split` / `merge` | `7cbd1b2b…` / `948dec2f…` | JanusFI maker (CPI) | direct calls by the user, operator or maker key are `Unauthorized` (6043) |
 | `determine_outcome` (standalone) | `1871166631956d52` + u16 | operator | writes the outcome at market byte 184 (`10000` = YES) and a timestamp at bytes 176–181 |
-| group resolve | `03aa5c6e9b8f21cc` + u16 | operator | standalone resolve on a group member fails with `MarketIsGroupMember`; membership is not visible in fields we decode, so MarketForge asks the program (simulated standalone resolve) |
+| group resolve | `03aa5c6e9b8f21cc` + u16 | operator | standalone resolve on a group member fails with `MarketIsGroupMember`; membership is not visible in fields we decode, so Futra asks the program (simulated standalone resolve) |
 | `redeem_outcome_for_user` | `0011a762e91c6b34` | operator | standalone markets, 16 accounts |
 | group redeem | `e52225fe5bf890fe` | operator | 17 accounts; the group CASH vault is at group byte 72 |
 | init / set user settings | `8e643ffe…` / `1ccbdc67…` | user | PDA `["user_settings", user]`, payout receiver at byte 41 |
@@ -224,7 +224,7 @@ account; the program pays them without one (no settings were created). If NO win
 side is held by the market maker, which World does not push.
 
 Corrections to the first notes: the u64 at market byte 192 is *not* a group flag, and group
-member slots are not at a fixed stride in every group version (MarketForge matches the raw
+member slots are not at a fixed stride in every group version (Futra matches the raw
 address).
 
 **Not yet reproduced:** buying through DFlow and JanusFI. Users get positions through the maker's

@@ -6,12 +6,12 @@ import { Fork, JupiterPerps, readSnapshot, runBacktest, runScenario, syntheticPa
 
 /**
  * Integration tests against the original Jupiter Perps program.
- * The first run forks mainnet once and caches a snapshot in .marketforge/ (gitignored: it holds
+ * The first run forks mainnet once and caches a snapshot in .futra/ (gitignored: it holds
  * Jupiter's program bytes, which this repository does not redistribute). Later runs are offline.
- * Set MARKETFORGE_SKIP_NETWORK=1 to skip when there is no cache and no network.
+ * Set FUTRA_SKIP_NETWORK=1 to skip when there is no cache and no network.
  */
-const CACHE = '.marketforge/test-jlp.mfsnap';
-const skip = !existsSync(CACHE) && process.env.MARKETFORGE_SKIP_NETWORK === '1';
+const CACHE = '.futra/test-jlp.fsnap';
+const skip = !existsSync(CACHE) && process.env.FUTRA_SKIP_NETWORK === '1';
 
 describe.skipIf(skip)('Jupiter Perps (original program)', () => {
   let base: Snapshot;
@@ -20,7 +20,7 @@ describe.skipIf(skip)('Jupiter Perps (original program)', () => {
 
   beforeAll(async () => {
     if (!existsSync(CACHE)) {
-      mkdirSync('.marketforge', { recursive: true });
+      mkdirSync('.futra', { recursive: true });
       const f = await Fork.create();
       await JupiterPerps.fork(f);
       await f.save(CACHE);

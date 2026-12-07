@@ -14,13 +14,13 @@ import { World } from './protocols/world/index.js';
 import { settleMarket, type SettlementReport } from './protocols/world/settle.js';
 import { listMarkets } from './protocols/world/discover.js';
 
-// Load MARKETFORGE_RPC_URL (and friends) from ./.env when present. Never commit that file.
+// Load FUTRA_RPC_URL (and friends) from ./.env when present. Never commit that file.
 if (existsSync('.env')) process.loadEnvFile('.env');
 
 const program = new Command()
-  .name('marketforge')
+  .name('futra')
   .description('Fork, manipulate and backtest real Solana markets locally (Jupiter Perps, World prediction markets).')
-  .option('--rpc <url>', 'mainnet RPC used for forking (env MARKETFORGE_RPC_URL)')
+  .option('--rpc <url>', 'mainnet RPC used for forking (env FUTRA_RPC_URL)')
   .option('--snapshot <file>', 'start from a saved snapshot instead of live mainnet')
   .option('--json', 'machine-readable output');
 
@@ -38,7 +38,7 @@ const out = (human: () => void, data: unknown) => {
 program
   .command('fork')
   .description('fork the live JLP pool and save a snapshot (program bytes included) for offline, reproducible runs')
-  .requiredOption('-o, --out <file>', 'snapshot path, e.g. jlp.mfsnap')
+  .requiredOption('-o, --out <file>', 'snapshot path, e.g. jlp.fsnap')
   .action(async ({ out: file }) => {
     const jup = await open();
     await jup.fork.save(file);

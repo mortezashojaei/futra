@@ -3301,7 +3301,7 @@
     {
       "name": "closePositionRequest3",
       "docs": [
-        "Reverse-engineered by MarketForge from mainnet tx Z2siSVfjpxA5EfWk7zLDfVFyQYQsKmpRWjyC4s7QnhcfMXeVf6RkErteJ7qEU8Y13BQTDPefAGGjb8tvr7zwzst (log: 'Instruction: ClosePositionRequest3'). Account names are inferred from their roles."
+        "Reverse-engineered by Futra from mainnet tx Z2siSVfjpxA5EfWk7zLDfVFyQYQsKmpRWjyC4s7QnhcfMXeVf6RkErteJ7qEU8Y13BQTDPefAGGjb8tvr7zwzst (log: 'Instruction: ClosePositionRequest3'). Account names are inferred from their roles."
       ],
       "accounts": [
         {
