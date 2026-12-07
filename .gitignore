@@ -1,0 +1,6 @@
+node_modules
+dist
+.marketforge
+*.mfsnap
+.scratch
+.env

@@ -1,0 +1,51 @@
+{
+  "name": "marketforge",
+  "version": "0.1.0",
+  "description": "Fork, manipulate and backtest real Solana markets locally — original protocol programs, in-process, deterministic.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "marketforge": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "docs"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && cp src/protocols/jupiter-perps/idl.json dist/protocols/jupiter-perps/idl.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "mf": "tsx src/cli.ts"
+  },
+  "keywords": [
+    "solana",
+    "perps",
+    "jupiter",
+    "fork",
+    "simulation",
+    "backtest",
+    "litesvm",
+    "testing"
+  ],
+  "dependencies": {
+    "@coral-xyz/anchor": "^0.29.0",
+    "@solana/kit": "^8.6.0",
+    "@solana/spl-token": "^0.4.15",
+    "@solana/web3.js": "^1.99.0",
+    "bs58": "^6.0.0",
+    "commander": "^15.1.0",
+    "litesvm": "^1.6.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}
