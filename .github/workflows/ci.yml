@@ -1,16 +1,36 @@
 name: ci
-on: [push, pull_request]
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
 jobs:
-  test:
+  check:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [22, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm }
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
       - run: npm ci
+      - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
-      # Integration tests fork mainnet once; set FUTRA_RPC_URL as a secret for reliability.
+      # Integration tests fork mainnet on their first run and cache snapshots in .futra/.
+      # A FUTRA_RPC_URL secret that serves getProgramAccounts enables the World suite.
+      - uses: actions/cache@v4
+        with:
+          path: .futra
+          key: futra-snapshots-${{ github.run_id }}
+          restore-keys: futra-snapshots-
       - run: npm test
         env:
           FUTRA_RPC_URL: ${{ secrets.FUTRA_RPC_URL }}
