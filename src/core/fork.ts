@@ -1,469 +1,723 @@
-import { LiteSVM, Clock, FailedTransactionMetadata, TransactionMetadata } from 'litesvm';
-import { address, getTransactionDecoder, lamports as toLamports } from '@solana/kit';
+import { createHash } from 'node:crypto';
+import { address, getTransactionDecoder, lamports as kitLamports } from '@solana/kit';
+import {
+  ACCOUNT_SIZE,
+  createAssociatedTokenAccountIdempotentInstruction,
+  getAssociatedTokenAddressSync,
+  NATIVE_MINT,
+  TOKEN_2022_PROGRAM_ID,
+  TOKEN_PROGRAM_ID,
+} from '@solana/spl-token';
 import {
   ComputeBudgetProgram,
   Connection,
   Keypair,
   PublicKey,
+  SystemProgram,
   Transaction,
-  TransactionInstruction,
+  type TransactionInstruction,
 } from '@solana/web3.js';
+import bs58 from 'bs58';
+import { Clock, FailedTransactionMetadata, LiteSVM, type TransactionMetadata } from 'litesvm';
+import { type AddressLike, readPublicKey, toBase58, toPublicKey } from './address.js';
+import { AccountNotFoundError, FutraError, ProgramErrorDecoder, TransactionFailedError } from './errors.js';
 import {
-  ACCOUNT_SIZE,
-  AccountLayout,
-  NATIVE_MINT,
-  TOKEN_PROGRAM_ID,
-  getAssociatedTokenAddressSync,
-} from '@solana/spl-token';
-import { createHash } from 'node:crypto';
-import { ErrorRegistry, type DecodedError } from './errors.js';
-import { readSnapshot, writeSnapshot, type Snapshot } from './snapshot.js';
+  describeReason,
+  type Impersonation,
+  type Provenance,
+  type SyntheticReason,
+  type SyntheticWrite,
+} from './provenance.js';
+import { redactRpcUrl, resolveRpcUrl, withRetry } from './rpc.js';
+import { readSnapshot, SNAPSHOT_VERSION, type Snapshot, type SnapshotAccount, writeSnapshot } from './snapshot.js';
+import type { FailedTransaction, SendOptions, SuccessfulTransaction, TransactionResult } from './transaction.js';
 
-export const DEFAULT_RPC = 'https://api.mainnet-beta.solana.com';
-const BPF_UPGRADEABLE_LOADER = new PublicKey('BPFLoaderUpgradeab1e11111111111111111111111');
-/** Mainnet targets ~400ms slots. Used only to keep slot and unix time moving together. */
+const BPF_LOADER_UPGRADEABLE = new PublicKey('BPFLoaderUpgradeab1e11111111111111111111111');
+const BPF_LOADER_2 = new PublicKey('BPFLoader2111111111111111111111111111111111');
+/** UpgradeableLoaderState::ProgramData header: tag u32, slot u64, Option<Pubkey> authority. */
+const PROGRAM_DATA_HEADER = 4 + 8 + 1 + 32;
+/** Mainnet targets 400 ms slots; used to keep slot and unix time moving together. */
 const SLOTS_PER_SECOND = 2.5;
+const FETCH_BATCH = 100;
+const MAX_COMPUTE_UNITS = 1_400_000;
+const PAYER_BALANCE = 1_000_000n * 1_000_000_000n;
 
-/** Where the current bytes of an account came from. */
-export type Provenance =
-  | { kind: 'mainnet'; slot: number }
-  | { kind: 'program' } // written by a transaction executed locally
-  | { kind: 'synthetic'; reason: string }; // written directly by a cheat (not a protocol transition)
+/** SPL token account layout offsets shared by Token and Token-2022. */
+const TOKEN_ACCOUNT = { mint: 0, owner: 32, amount: 64 } as const;
+const MINT = { supply: 36, decimals: 44 } as const;
 
-export interface LocalAccount {
+/** An account as the fork stores it. */
+export interface Account {
   lamports: bigint;
   data: Buffer;
   owner: PublicKey;
   executable: boolean;
 }
 
-export interface SendOptions {
-  /** Real keypairs that sign. */
-  signers?: Keypair[];
-  /**
-   * Accounts that must appear as signers without their private key (e.g. a protocol keeper).
-   * Works because the local VM runs with signature verification disabled; the program still
-   * sees `is_signer = true` and runs all of its own authority checks.
-   */
-  impersonate?: PublicKey[];
-  computeUnits?: number;
-}
-
-export interface TxResult {
-  ok: boolean;
-  signature: string;
-  logs: string[];
-  computeUnits: bigint;
-  error?: DecodedError;
-}
-
-export class TxError extends Error {
-  constructor(public result: TxResult) {
-    super(`transaction failed: ${result.error?.name ?? result.error?.message ?? 'unknown error'}`);
-  }
-}
-
 export interface ForkOptions {
+  /** Mainnet RPC used to fetch accounts. Default: `FUTRA_RPC_URL`, then the public endpoint. */
   rpcUrl?: string;
 }
 
+interface UndoEntry {
+  account: Account | null;
+  provenance: Provenance | undefined;
+  absent: boolean;
+}
+
+interface UndoFrame {
+  accounts: Map<string, UndoEntry>;
+  clock: { slot: bigint; unixTimestamp: bigint };
+  syntheticLength: number;
+  impersonations: Map<string, number>;
+  forkSlot: number;
+}
+
 /**
- * A local, in-process copy of mainnet state executing original program bytes in LiteSVM.
+ * A local copy of mainnet that executes original program bytes in an in-process SVM (LiteSVM).
  *
- * Every account carries provenance, so a run can always say which inputs were real mainnet state,
- * which were produced by executing programs, and which were written synthetically.
+ * Every account carries provenance, and every direct write and impersonated signature is
+ * logged, so a run can always say which of its inputs were real mainnet state, which were
+ * produced by programs, and which were made up.
+ *
+ * Network access happens only in `fetch` and `fetchProgram`. Everything else is synchronous,
+ * local and deterministic.
  */
 export class Fork {
-  svm: LiteSVM;
-  readonly rpc: Connection;
-  readonly errors = new ErrorRegistry();
-  readonly provenance = new Map<string, Provenance>();
-  private syntheticLog: { key: string; reason: string; slot: string }[] = [];
-  private impersonationLog = new Map<string, number>();
-  /** Accounts confirmed not to exist on mainnet when fetched, so they are never fetched again. */
-  private absent = new Set<string>();
-  /** Program id -> ELF bytes (kept so snapshots can be restored without network access). */
-  readonly programs = new Map<string, Buffer>();
-  /** Slot of the first mainnet fetch. */
-  forkSlot = 0;
-  readonly payer: Keypair;
-  private payerSeed = 0;
+  /** Program errors are decoded through this registry; adapters register their IDLs here. */
+  readonly errors = new ProgramErrorDecoder();
+  /** Fee payer for every transaction. Funded synthetically; never seen by protocol logic. */
+  readonly payer: Keypair = Keypair.fromSeed(seed('payer'));
+  readonly rpcUrl: string;
 
-  private constructor(rpcUrl: string, payer?: Keypair) {
-    this.rpc = new Connection(rpcUrl, 'confirmed');
-    this.svm = Fork.newVm();
-    this.payer = payer ?? Keypair.fromSeed(seed32('futra:payer'));
-    this.fundPayer();
+  #vm: LiteSVM = Fork.#newVm();
+  #rpc: Connection | undefined;
+  #forkSlot = 0;
+  readonly #programs = new Map<string, Buffer>();
+  readonly #provenance = new Map<string, Provenance>();
+  readonly #absent = new Set<string>();
+  #synthetic: SyntheticWrite[] = [];
+  #impersonations = new Map<string, number>();
+  readonly #labels = new Map<string, string>();
+  readonly #undo: UndoFrame[] = [];
+
+  constructor(options: ForkOptions = {}) {
+    this.rpcUrl = resolveRpcUrl(options.rpcUrl);
+    this.#fundPayer();
   }
 
-  static async create(opts: ForkOptions = {}): Promise<Fork> {
-    return new Fork(opts.rpcUrl || process.env.FUTRA_RPC_URL || DEFAULT_RPC);
+  /** A fork holding exactly the state of `snapshot`. */
+  static fromSnapshot(snapshot: Snapshot, options: ForkOptions = {}): Fork {
+    const fork = new Fork(options);
+    fork.restore(snapshot);
+    return fork;
   }
 
-  private static newVm(): LiteSVM {
+  /** Read a snapshot file written by `save`. */
+  static async open(path: string, options: ForkOptions = {}): Promise<Fork> {
+    return Fork.fromSnapshot(await readSnapshot(path), options);
+  }
+
+  static #newVm(): LiteSVM {
     return new LiteSVM().withSigverify(false).withBlockhashCheck(false).withTransactionHistory(0n);
   }
 
-  private fundPayer() {
-    this.setAccountRaw(this.payer.publicKey, {
-      lamports: 1_000_000n * 10n ** 9n,
-      data: Buffer.alloc(0),
-      owner: PublicKey.default,
-      executable: false,
-    });
-    this.provenance.set(this.payer.publicKey.toBase58(), { kind: 'synthetic', reason: 'fee payer' });
+  /** Mainnet connection, created on first use. */
+  get rpc(): Connection {
+    // Rate limits are retried by `query`, quietly, instead of by web3.js on stderr.
+    this.#rpc ??= new Connection(this.rpcUrl, { commitment: 'confirmed', disableRetryOnRateLimit: true });
+    return this.#rpc;
   }
 
-  // ---------------------------------------------------------------- loading mainnet state
+  /**
+   * Call mainnet with retries on transient failures (rate limits, 5xx). Failures are rethrown as
+   * `FutraError` naming the endpoint with its API key redacted.
+   */
+  async query<T>(request: (rpc: Connection) => Promise<T>): Promise<T> {
+    try {
+      return await withRetry(() => request(this.rpc));
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      const hint = /getProgramAccounts|secondary indexes|-32010|410/i.test(message)
+        ? ' (this needs an RPC that serves getProgramAccounts: set FUTRA_RPC_URL or --rpc)'
+        : '';
+      throw new FutraError(`mainnet RPC ${redactRpcUrl(this.rpcUrl)} failed: ${message}${hint}`, { cause });
+    }
+  }
+
+  /** Slot of the first mainnet fetch, 0 until something is fetched. */
+  get forkSlot(): number {
+    return this.#forkSlot;
+  }
+
+  /** The underlying LiteSVM instance. Writes made through it bypass provenance tracking. */
+  get vm(): LiteSVM {
+    return this.#vm;
+  }
+
+  // ------------------------------------------------------------------ mainnet
 
   /**
-   * Fetch accounts from mainnet in batches of 100. Each batch comes from one RPC call, so all
-   * accounts in it reflect the same slot. Accounts already present locally are skipped unless
-   * `refresh` is set.
+   * Copy accounts from mainnet. Each batch of 100 comes from one RPC call, so accounts in a batch
+   * share a slot. Accounts already in the fork, or known not to exist, are skipped unless
+   * `refresh` is set. The first fetch also sets the fork's clock to that slot's block time.
    */
-  async load(keys: PublicKey[], { refresh = false } = {}): Promise<number> {
-    const want = dedupe(keys).filter((k) => refresh || (!this.provenance.has(k.toBase58()) && !this.absent.has(k.toBase58())));
-    let slot = 0;
-    for (let i = 0; i < want.length; i += 100) {
-      const batch = want.slice(i, i + 100);
-      const res = await withRetry(() => this.rpc.getMultipleAccountsInfoAndContext(batch));
-      slot = res.context.slot;
-      res.value.forEach((acc, j) => {
-        const key = batch[j];
-        if (!acc) {
-          this.absent.add(key.toBase58());
+  async fetch(addresses: readonly AddressLike[], { refresh = false } = {}): Promise<void> {
+    const wanted = unique(addresses.map(toBase58)).filter(
+      (key) => refresh || (!this.#provenance.has(key) && !this.#absent.has(key)),
+    );
+    for (let i = 0; i < wanted.length; i += FETCH_BATCH) {
+      const batch = wanted.slice(i, i + FETCH_BATCH);
+      const { context, value } = await this.query((rpc) =>
+        rpc.getMultipleAccountsInfoAndContext(batch.map((key) => new PublicKey(key))),
+      );
+      batch.forEach((key, j) => {
+        this.#touch(key);
+        const info = value[j];
+        if (!info) {
+          this.#absent.add(key);
           return;
         }
-        this.absent.delete(key.toBase58());
-        this.setAccountRaw(key, { lamports: BigInt(acc.lamports), data: acc.data, owner: acc.owner, executable: acc.executable });
-        this.provenance.set(key.toBase58(), { kind: 'mainnet', slot: res.context.slot });
+        this.#absent.delete(key);
+        this.#write(key, {
+          lamports: BigInt(info.lamports),
+          data: Buffer.from(info.data),
+          owner: info.owner,
+          executable: info.executable,
+        });
+        this.#provenance.set(key, { kind: 'mainnet', slot: context.slot });
       });
+      if (this.#forkSlot === 0) await this.#startClockAt(context.slot);
     }
-    if (!this.forkSlot && slot) {
-      this.forkSlot = slot;
-      const blockTime = await this.rpc.getBlockTime(slot).catch(() => null);
-      this.setClock({ slot: BigInt(slot), unixTimestamp: BigInt(blockTime ?? Math.floor(Date.now() / 1000)) });
-    }
-    return slot;
   }
 
-  /** Load an upgradeable program's current executable bytes from mainnet. */
-  async loadProgram(programId: PublicKey): Promise<void> {
-    if (this.programs.has(programId.toBase58())) return;
-    const prog = await withRetry(() => this.rpc.getAccountInfo(programId));
-    if (!prog) throw new Error(`program ${programId.toBase58()} not found on mainnet`);
-    if (!prog.owner.equals(BPF_UPGRADEABLE_LOADER)) throw new Error(`program ${programId.toBase58()} is not upgradeable-loader owned`);
-    const programData = new PublicKey(prog.data.subarray(4, 36));
-    const pd = await withRetry(() => this.rpc.getAccountInfo(programData));
-    if (!pd) throw new Error(`program data for ${programId.toBase58()} not found`);
-    // UpgradeableLoaderState::ProgramData header: 4 (tag) + 8 (slot) + 1 + 32 (authority option)
-    this.addProgram(programId, pd.data.subarray(45));
+  /** Load a deployed program's current executable from mainnet (upgradeable or BPF loader 2). */
+  async fetchProgram(programId: AddressLike): Promise<void> {
+    const id = toPublicKey(programId);
+    if (this.hasProgram(id)) return;
+    const account = await this.query((rpc) => rpc.getAccountInfo(id));
+    if (!account) throw new FutraError(`program ${id.toBase58()} does not exist on mainnet`);
+    if (account.owner.equals(BPF_LOADER_2)) {
+      this.addProgram(id, account.data);
+      return;
+    }
+    if (!account.owner.equals(BPF_LOADER_UPGRADEABLE)) {
+      throw new FutraError(`${id.toBase58()} is not a BPF program (owner ${account.owner.toBase58()})`);
+    }
+    const programData = readPublicKey(account.data, 4);
+    const data = await this.query((rpc) => rpc.getAccountInfo(programData));
+    if (!data) throw new FutraError(`program data ${programData.toBase58()} for ${id.toBase58()} does not exist`);
+    this.addProgram(id, data.data.subarray(PROGRAM_DATA_HEADER));
   }
 
-  addProgram(programId: PublicKey, elf: Uint8Array) {
+  /** Deploy program bytes at `programId`. */
+  addProgram(programId: AddressLike, elf: Uint8Array): void {
+    const key = toBase58(programId);
     const bytes = Buffer.from(elf);
-    this.svm.addProgram(address(programId.toBase58()), bytes);
-    this.programs.set(programId.toBase58(), bytes);
+    this.#vm.addProgram(address(key), bytes);
+    this.#programs.set(key, bytes);
   }
 
-  // ---------------------------------------------------------------- accounts
-
-  getAccount(key: PublicKey): LocalAccount | null {
-    const a = this.svm.getAccount(address(key.toBase58()));
-    if (!a.exists) return null;
-    return { lamports: BigInt(a.lamports), data: Buffer.from(a.data), owner: new PublicKey(a.programAddress), executable: a.executable };
+  hasProgram(programId: AddressLike): boolean {
+    return this.#programs.has(toBase58(programId));
   }
 
-  mustGetAccount(key: PublicKey): LocalAccount {
-    const a = this.getAccount(key);
-    if (!a) throw new Error(`account ${key.toBase58()} is not in the fork`);
-    return a;
+  async #startClockAt(slot: number): Promise<void> {
+    this.#forkSlot = slot;
+    const blockTime = await this.query((rpc) => rpc.getBlockTime(slot)).catch(() => null);
+    this.setClock({ slot: BigInt(slot), unixTimestamp: BigInt(blockTime ?? Math.floor(Date.now() / 1000)) });
   }
 
-  /** Overwrite an account directly. Recorded as a synthetic input. */
-  setAccount(key: PublicKey, account: Partial<LocalAccount> & { data: Uint8Array }, reason: string) {
-    const prev = this.getAccount(key);
-    this.setAccountRaw(key, {
-      lamports: account.lamports ?? prev?.lamports ?? this.rentExempt(account.data.length),
-      data: Buffer.from(account.data),
-      owner: account.owner ?? prev?.owner ?? PublicKey.default,
-      executable: account.executable ?? prev?.executable ?? false,
-    });
-    this.provenance.set(key.toBase58(), { kind: 'synthetic', reason });
-    this.syntheticLog.push({ key: key.toBase58(), reason, slot: this.slot().toString() });
-  }
+  // ------------------------------------------------------------------ accounts
 
-  /** Patch bytes of an existing account in place. Recorded as a synthetic input. */
-  patchAccount(key: PublicKey, reason: string, mutate: (data: Buffer) => void) {
-    const acc = this.mustGetAccount(key);
-    mutate(acc.data);
-    this.setAccount(key, acc, reason);
-  }
-
-  private setAccountRaw(key: PublicKey, a: LocalAccount) {
-    this.svm.setAccount({
-      address: address(key.toBase58()),
-      lamports: toLamports(a.lamports),
-      data: new Uint8Array(a.data),
-      programAddress: address(a.owner.toBase58()),
+  getAccount(target: AddressLike): Account | null {
+    const a = this.#vm.getAccount(address(toBase58(target)));
+    // An account with no lamports does not exist on Solana.
+    if (!a.exists || BigInt(a.lamports) === 0n) return null;
+    return {
+      lamports: BigInt(a.lamports),
+      data: Buffer.from(a.data),
+      owner: new PublicKey(a.programAddress),
       executable: a.executable,
-      space: BigInt(a.data.length),
-    } as never);
+    };
   }
 
-  /**
-   * Run `fn`, then put the listed accounts (bytes and provenance) back as they were.
-   * Used for what-if probes such as searching for a liquidation price.
-   */
-  withRollback<T>(keys: PublicKey[], fn: () => T): T {
-    const saved = keys.map((k) => [k, this.getAccount(k), this.provenance.get(k.toBase58())] as const);
-    try {
-      return fn();
-    } finally {
-      for (const [k, acc, prov] of saved) {
-        if (acc) this.setAccountRaw(k, acc);
-        if (prov) this.provenance.set(k.toBase58(), prov);
-      }
+  /** Like `getAccount`, but throws `AccountNotFoundError` when the account is missing. */
+  requireAccount(target: AddressLike, hint?: string): Account {
+    const account = this.getAccount(target);
+    if (!account) throw new AccountNotFoundError(toBase58(target), hint);
+    return account;
+  }
+
+  provenanceOf(target: AddressLike): Provenance | undefined {
+    return this.#provenance.get(toBase58(target));
+  }
+
+  /** True when a fetch found that the account does not exist on mainnet. */
+  isKnownAbsent(target: AddressLike): boolean {
+    return this.#absent.has(toBase58(target));
+  }
+
+  /** Every account the fork tracks (fetched, written or created) that matches `predicate`. */
+  findAccounts(
+    predicate: (address: PublicKey, account: Account) => boolean,
+  ): { address: PublicKey; account: Account }[] {
+    const found: { address: PublicKey; account: Account }[] = [];
+    for (const key of [...this.#provenance.keys()].sort()) {
+      const account = this.getAccount(key);
+      const addressKey = new PublicKey(key);
+      if (account && predicate(addressKey, account)) found.push({ address: addressKey, account });
     }
+    return found;
   }
 
-  rentExempt(len: number): bigint {
-    return this.svm.minimumBalanceForRentExemption(BigInt(len));
+  /** Write an account directly. Recorded as a synthetic input. */
+  setAccount(target: AddressLike, account: Partial<Account> & { data: Uint8Array }, reason: SyntheticReason): void {
+    const key = toBase58(target);
+    const previous = this.getAccount(key);
+    this.#touch(key);
+    this.#write(key, {
+      lamports: account.lamports ?? previous?.lamports ?? this.rentExempt(account.data.length),
+      data: Buffer.from(account.data),
+      owner: account.owner ?? previous?.owner ?? SystemProgram.programId,
+      executable: account.executable ?? previous?.executable ?? false,
+    });
+    this.#recordSynthetic(key, reason);
   }
 
-  // ---------------------------------------------------------------- funding cheats
+  /** Change bytes of an existing account in place. Recorded as a synthetic input. */
+  patchAccount(target: AddressLike, reason: SyntheticReason, mutate: (data: Buffer) => void): void {
+    const account = this.requireAccount(target);
+    mutate(account.data);
+    this.setAccount(target, account, reason);
+  }
 
-  airdrop(key: PublicKey, sol: number) {
-    const prev = this.getAccount(key);
-    const add = BigInt(Math.round(sol * 1e9));
-    this.setAccount(key, { lamports: (prev?.lamports ?? 0n) + add, data: prev?.data ?? Buffer.alloc(0), owner: prev?.owner ?? PublicKey.default }, `airdrop ${sol} SOL`);
+  /** Add lamports to an account, creating it as a system account when missing. Synthetic. */
+  airdrop(target: AddressLike, lamports: bigint): void {
+    const previous = this.getAccount(target);
+    this.setAccount(
+      target,
+      {
+        lamports: (previous?.lamports ?? 0n) + lamports,
+        data: previous?.data ?? Buffer.alloc(0),
+        owner: previous?.owner ?? SystemProgram.programId,
+      },
+      { kind: 'lamports', detail: `+${lamports}` },
+    );
+  }
+
+  rentExempt(dataLength: number): bigint {
+    return this.#vm.minimumBalanceForRentExemption(BigInt(dataLength));
+  }
+
+  /** A keypair derived from a label: the same label always gives the same address. */
+  wallet(label: string): Keypair {
+    return Keypair.fromSeed(seed(label));
+  }
+
+  // ------------------------------------------------------------------ tokens (base units)
+
+  /** Amount held by an SPL Token or Token-2022 account, 0 when the account does not exist. */
+  tokenBalance(tokenAccount: AddressLike): bigint {
+    const account = this.getAccount(tokenAccount);
+    if (!account || !isTokenProgram(account.owner) || account.data.length < ACCOUNT_SIZE) return 0n;
+    return account.data.readBigUInt64LE(TOKEN_ACCOUNT.amount);
   }
 
   /**
-   * Give `owner` an associated token account holding `amount` base units of `mint`.
-   * This mints tokens out of thin air: it is a synthetic input and is recorded as such.
+   * Set the amount held by an existing token account, out of thin air. The mint's supply moves by
+   * the same delta (wrapped SOL moves lamports instead), so the token stays internally consistent.
+   * Both writes are recorded as synthetic inputs.
    */
-  setTokenBalance(owner: PublicKey, mint: PublicKey, amount: bigint): PublicKey {
-    const ata = getAssociatedTokenAddressSync(mint, owner, true);
-    const data = Buffer.alloc(ACCOUNT_SIZE);
-    const native = mint.equals(NATIVE_MINT);
-    const rent = this.rentExempt(ACCOUNT_SIZE);
-    AccountLayout.encode(
-      {
-        mint,
-        owner,
-        amount,
-        delegateOption: 0,
-        delegate: PublicKey.default,
-        state: 1,
-        isNativeOption: native ? 1 : 0,
-        isNative: native ? rent : 0n,
-        delegatedAmount: 0n,
-        closeAuthorityOption: 0,
-        closeAuthority: PublicKey.default,
-      },
-      data,
-    );
-    this.setAccount(ata, { lamports: native ? rent + amount : rent, data, owner: TOKEN_PROGRAM_ID }, `token balance ${amount} of ${mint.toBase58()}`);
+  setTokenAmount(tokenAccount: AddressLike, amount: bigint): void {
+    if (amount < 0n) throw new RangeError('token amount cannot be negative');
+    const account = this.requireAccount(tokenAccount);
+    if (!isTokenProgram(account.owner)) throw new FutraError(`${toBase58(tokenAccount)} is not a token account`);
+    const mint = readPublicKey(account.data, TOKEN_ACCOUNT.mint);
+    const delta = amount - account.data.readBigUInt64LE(TOKEN_ACCOUNT.amount);
+    if (delta === 0n) return;
+    const detail = `${delta > 0n ? '+' : ''}${delta} of ${mint.toBase58()}`;
+    account.data.writeBigUInt64LE(amount, TOKEN_ACCOUNT.amount);
+    if (mint.equals(NATIVE_MINT)) {
+      this.setAccount(
+        tokenAccount,
+        { ...account, lamports: account.lamports + delta },
+        { kind: 'token-balance', detail },
+      );
+      return;
+    }
+    this.setAccount(tokenAccount, account, { kind: 'token-balance', detail });
+    this.patchAccount(mint, { kind: 'mint-supply', detail }, (data) => {
+      data.writeBigUInt64LE(data.readBigUInt64LE(MINT.supply) + delta, MINT.supply);
+    });
+  }
+
+  /**
+   * Give `owner` exactly `amount` base units of `mint` in its associated token account. The
+   * account is created by the real Associated Token Account program when missing; the balance
+   * itself is synthetic (see `setTokenAmount`). Works for SPL Token and Token-2022 mints.
+   */
+  setTokenBalance(owner: AddressLike, mint: AddressLike, amount: bigint): PublicKey {
+    const mintKey = toPublicKey(mint);
+    const ownerKey = toPublicKey(owner);
+    const tokenProgram = this.requireAccount(mintKey, 'fetch the mint first').owner;
+    if (!isTokenProgram(tokenProgram)) throw new FutraError(`${mintKey.toBase58()} is not a token mint`);
+    const ata = getAssociatedTokenAddressSync(mintKey, ownerKey, true, tokenProgram);
+    if (!this.getAccount(ata)) {
+      this.send([
+        createAssociatedTokenAccountIdempotentInstruction(this.payer.publicKey, ata, ownerKey, mintKey, tokenProgram),
+      ]);
+    }
+    this.setTokenAmount(ata, amount);
     return ata;
   }
 
-  tokenBalance(tokenAccount: PublicKey): bigint {
-    const a = this.getAccount(tokenAccount);
-    if (!a || a.data.length < ACCOUNT_SIZE) return 0n;
-    return AccountLayout.decode(a.data).amount;
+  /** Decimals of a token mint in the fork. */
+  mintDecimals(mint: AddressLike): number {
+    return this.requireAccount(mint).data.readUInt8(MINT.decimals);
   }
 
-  /** Deterministic keypair from a label, so scenario addresses (and PDAs) are reproducible. */
-  keypair(label: string): Keypair {
-    return Keypair.fromSeed(seed32(`futra:${label}`));
-  }
+  // ------------------------------------------------------------------ time
 
-  // ---------------------------------------------------------------- time
-
+  /** Current unix timestamp of the fork's clock. */
   now(): bigint {
-    return this.svm.getClock().unixTimestamp;
+    return this.#vm.getClock().unixTimestamp;
   }
 
   slot(): bigint {
-    return this.svm.getClock().slot;
+    return this.#vm.getClock().slot;
   }
 
-  setClock({ unixTimestamp, slot }: { unixTimestamp?: bigint; slot?: bigint }) {
-    const c = this.svm.getClock();
-    this.svm.setClock(new Clock(slot ?? c.slot, c.epochStartTimestamp, c.epoch, c.leaderScheduleEpoch, unixTimestamp ?? c.unixTimestamp));
+  setClock({ unixTimestamp, slot }: { unixTimestamp?: bigint; slot?: bigint }): void {
+    const c = this.#vm.getClock();
+    this.#vm.setClock(
+      new Clock(
+        slot ?? c.slot,
+        c.epochStartTimestamp,
+        c.epoch,
+        c.leaderScheduleEpoch,
+        unixTimestamp ?? c.unixTimestamp,
+      ),
+    );
   }
 
-  /** Move time forward; the slot advances proportionally (~400ms per slot). */
-  advance(seconds: number) {
-    if (seconds < 0) throw new Error('cannot move time backwards');
-    const c = this.svm.getClock();
+  /** Move time forward by `seconds`; the slot advances with it at mainnet's 400 ms pace. */
+  advance(seconds: number): void {
+    if (!Number.isFinite(seconds) || seconds < 0) throw new RangeError(`cannot advance by ${seconds} seconds`);
+    const c = this.#vm.getClock();
     this.setClock({
       unixTimestamp: c.unixTimestamp + BigInt(Math.round(seconds)),
       slot: c.slot + BigInt(Math.max(1, Math.round(seconds * SLOTS_PER_SECOND))),
     });
   }
 
-  // ---------------------------------------------------------------- execution
+  // ------------------------------------------------------------------ execution
 
-  private buildTx(ixs: TransactionInstruction[], opts: SendOptions) {
-    const tx = new Transaction();
-    tx.feePayer = this.payer.publicKey;
-    tx.recentBlockhash = this.svm.latestBlockhash();
-    tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: opts.computeUnits ?? 1_400_000 }), ...ixs);
-    tx.partialSign(this.payer, ...(opts.signers ?? []));
-    for (const k of opts.impersonate ?? []) tx.addSignature(k, Buffer.alloc(64));
-    const wire = tx.serialize({ requireAllSignatures: false, verifySignatures: false });
-    return { tx, kitTx: getTransactionDecoder().decode(wire) };
-  }
-
-  private writableKeys(tx: Transaction): string[] {
-    return tx.compileMessage().accountKeys.filter((_, i) => tx.compileMessage().isAccountWritable(i)).map((k) => k.toBase58());
-  }
-
-  /** Execute instructions. Throws `TxError` on failure unless `allowFailure` is set. */
-  send(ixs: TransactionInstruction[], opts: SendOptions & { allowFailure?: boolean } = {}): TxResult {
-    const { tx, kitTx } = this.buildTx(ixs, opts);
-    const r = this.svm.sendTransaction(kitTx as never);
-    this.svm.expireBlockhash();
-    const result = this.toResult(r, tx);
+  /**
+   * Execute instructions in one transaction and commit the result.
+   * Throws `TransactionFailedError` on failure unless `allowFailure` is set.
+   */
+  send(
+    instructions: readonly TransactionInstruction[],
+    options?: SendOptions & { allowFailure?: false },
+  ): SuccessfulTransaction;
+  send(
+    instructions: readonly TransactionInstruction[],
+    options: SendOptions & { allowFailure: boolean },
+  ): TransactionResult;
+  send(
+    instructions: readonly TransactionInstruction[],
+    options: SendOptions & { allowFailure?: boolean } = {},
+  ): TransactionResult {
+    const { tx, wire, writable } = this.#build(instructions, options);
+    for (const key of writable) this.#touch(key);
+    const raw = this.#vm.sendTransaction(wire as never);
+    this.#vm.expireBlockhash();
+    const result = this.#result(raw, tx);
     if (result.ok) {
-      for (const k of this.writableKeys(tx)) {
-        if (this.getAccount(new PublicKey(k))) this.provenance.set(k, { kind: 'program' });
+      for (const key of writable) {
+        if (this.getAccount(key)) this.#provenance.set(key, { kind: 'executed' });
+        else this.#provenance.delete(key);
       }
-      for (const k of opts.impersonate ?? []) {
-        const key = k.toBase58();
-        this.impersonationLog.set(key, (this.impersonationLog.get(key) ?? 0) + 1);
+      for (const signer of options.impersonate ?? []) {
+        const key = toBase58(signer);
+        this.#impersonations.set(key, (this.#impersonations.get(key) ?? 0) + 1);
       }
+    } else if (!options.allowFailure) {
+      throw new TransactionFailedError(result);
     }
-    if (!result.ok && !opts.allowFailure) throw new TxError(result);
     return result;
   }
 
-  /** Execute without committing any state change. */
-  simulate(ixs: TransactionInstruction[], opts: SendOptions = {}): TxResult {
-    const { tx, kitTx } = this.buildTx(ixs, opts);
-    const r = this.svm.simulateTransaction(kitTx as never);
-    if (r instanceof FailedTransactionMetadata) return this.toResult(r, tx);
-    return this.toResult(r.meta(), tx);
+  /** Execute instructions without committing anything. */
+  simulate(instructions: readonly TransactionInstruction[], options: SendOptions = {}): TransactionResult {
+    const { tx, wire } = this.#build(instructions, options);
+    const raw = this.#vm.simulateTransaction(wire as never);
+    return this.#result(raw instanceof FailedTransactionMetadata ? raw : raw.meta(), tx);
   }
 
-  private toResult(r: TransactionMetadata | FailedTransactionMetadata, tx: Transaction): TxResult {
-    const sig = tx.signatures[0]?.signature;
-    const signature = sig ? toBase58(sig) : '';
-    if (r instanceof FailedTransactionMetadata) {
-      const meta = r.meta();
-      const logs = meta.logs();
-      return { ok: false, signature, logs, computeUnits: meta.computeUnitsConsumed(), error: this.errors.decode(r.err(), logs) };
+  #build(instructions: readonly TransactionInstruction[], options: SendOptions) {
+    const tx = new Transaction();
+    tx.feePayer = this.payer.publicKey;
+    tx.recentBlockhash = this.#vm.latestBlockhash();
+    tx.add(
+      ComputeBudgetProgram.setComputeUnitLimit({ units: options.computeUnitLimit ?? MAX_COMPUTE_UNITS }),
+      ...instructions,
+    );
+    tx.partialSign(this.payer, ...(options.signers ?? []));
+    const signed = new Set(tx.signatures.filter((s) => s.signature).map((s) => s.publicKey.toBase58()));
+    for (const signer of options.impersonate ?? []) {
+      if (!signed.has(toBase58(signer))) tx.addSignature(toPublicKey(signer), Buffer.alloc(64));
     }
-    return { ok: true, signature, logs: r.logs(), computeUnits: r.computeUnitsConsumed() };
+    const message = tx.compileMessage();
+    const writable = message.accountKeys.filter((_, i) => message.isAccountWritable(i)).map((k) => k.toBase58());
+    const bytes = tx.serialize({ requireAllSignatures: false, verifySignatures: false });
+    return { tx, wire: getTransactionDecoder().decode(bytes), writable };
   }
 
-  // ---------------------------------------------------------------- snapshots
+  #result(raw: TransactionMetadata | FailedTransactionMetadata, tx: Transaction): TransactionResult {
+    const first = tx.signatures[0]?.signature;
+    const signature = first ? bs58.encode(first) : '';
+    if (raw instanceof FailedTransactionMetadata) {
+      const meta = raw.meta();
+      const logs = meta.logs();
+      const failed: FailedTransaction = {
+        ok: false,
+        signature,
+        logs,
+        computeUnits: Number(meta.computeUnitsConsumed()),
+        error: this.errors.decode(raw.err(), logs, 1),
+      };
+      return failed;
+    }
+    return { ok: true, signature, logs: raw.logs(), computeUnits: Number(raw.computeUnitsConsumed()) };
+  }
+
+  // ------------------------------------------------------------------ what-if
+
+  /**
+   * Run `fn`, then undo every change it made: accounts, provenance, clock and audit logs.
+   * For questions such as "would the program liquidate at this price?". Works with async `fn`
+   * as long as nothing else uses the fork until it settles.
+   */
+  sandbox<T>(fn: () => T): T {
+    return this.#frame(fn, 'always');
+  }
+
+  /** Run `fn`; if it throws, undo every change it made, then rethrow. */
+  atomic<T>(fn: () => T): T {
+    return this.#frame(fn, 'on-error');
+  }
+
+  #frame<T>(fn: () => T, rollback: 'always' | 'on-error'): T {
+    const frame: UndoFrame = {
+      accounts: new Map(),
+      clock: { slot: this.slot(), unixTimestamp: this.now() },
+      syntheticLength: this.#synthetic.length,
+      impersonations: new Map(this.#impersonations),
+      forkSlot: this.#forkSlot,
+    };
+    this.#undo.push(frame);
+    const close = (failed: boolean) => {
+      if (this.#undo.at(-1) !== frame)
+        throw new FutraError('sandbox/atomic scopes overlapped; await each one before starting another');
+      this.#undo.pop();
+      if (failed || rollback === 'always') this.#rollback(frame);
+      else this.#mergeIntoParent(frame);
+    };
+    let result: T;
+    try {
+      result = fn();
+    } catch (error) {
+      close(true);
+      throw error;
+    }
+    if (result instanceof Promise) {
+      return result.then(
+        (value) => {
+          close(false);
+          return value;
+        },
+        (error: unknown) => {
+          close(true);
+          throw error;
+        },
+      ) as T;
+    }
+    close(false);
+    return result;
+  }
+
+  #touch(key: string): void {
+    const frame = this.#undo.at(-1);
+    if (!frame || frame.accounts.has(key)) return;
+    frame.accounts.set(key, {
+      account: this.getAccount(key),
+      provenance: this.#provenance.get(key),
+      absent: this.#absent.has(key),
+    });
+  }
+
+  #rollback(frame: UndoFrame): void {
+    for (const [key, entry] of frame.accounts) {
+      this.#write(
+        key,
+        entry.account ?? { lamports: 0n, data: Buffer.alloc(0), owner: SystemProgram.programId, executable: false },
+      );
+      if (entry.provenance) this.#provenance.set(key, entry.provenance);
+      else this.#provenance.delete(key);
+      if (entry.absent) this.#absent.add(key);
+      else this.#absent.delete(key);
+    }
+    this.setClock(frame.clock);
+    this.#synthetic.length = frame.syntheticLength;
+    this.#impersonations = frame.impersonations;
+    this.#forkSlot = frame.forkSlot;
+  }
+
+  #mergeIntoParent(frame: UndoFrame): void {
+    const parent = this.#undo.at(-1);
+    if (!parent) return;
+    for (const [key, entry] of frame.accounts) if (!parent.accounts.has(key)) parent.accounts.set(key, entry);
+  }
+
+  // ------------------------------------------------------------------ snapshots
 
   snapshot(): Snapshot {
-    const accounts: Snapshot['accounts'] = [];
-    for (const [key, provenance] of this.provenance) {
-      const a = this.getAccount(new PublicKey(key));
-      if (!a) continue;
-      accounts.push({ key, lamports: a.lamports, data: a.data, owner: a.owner.toBase58(), executable: a.executable, provenance });
+    const accounts: SnapshotAccount[] = [];
+    for (const key of [...this.#provenance.keys()].sort()) {
+      const account = this.getAccount(key);
+      const provenance = this.#provenance.get(key);
+      if (!account || !provenance) continue;
+      accounts.push({
+        address: key,
+        lamports: account.lamports,
+        data: account.data,
+        owner: account.owner.toBase58(),
+        executable: account.executable,
+        provenance,
+      });
     }
-    accounts.sort((x, y) => (x.key < y.key ? -1 : 1));
-    const c = this.svm.getClock();
+    const clock = this.#vm.getClock();
     return {
-      version: 1,
-      forkSlot: this.forkSlot,
-      clock: { slot: c.slot, unixTimestamp: c.unixTimestamp },
-      programs: [...this.programs].map(([id, elf]) => ({ id, elf })),
+      version: SNAPSHOT_VERSION,
+      forkSlot: this.#forkSlot,
+      clock: { slot: clock.slot, unixTimestamp: clock.unixTimestamp },
+      programs: [...this.#programs].sort(([a], [b]) => a.localeCompare(b)).map(([key, elf]) => ({ address: key, elf })),
       accounts,
-      synthetic: [...this.syntheticLog],
-      absent: [...this.absent].sort(),
+      synthetic: this.syntheticWrites(),
+      impersonations: this.impersonations(),
+      absent: [...this.#absent].sort(),
+      labels: Object.fromEntries([...this.#labels].sort(([a], [b]) => a.localeCompare(b))),
     };
   }
 
-  /** Replace all local state (programs, accounts, clock, synthetic-input log) with a snapshot. */
-  restore(snap: Snapshot) {
-    this.svm = Fork.newVm();
-    this.provenance.clear();
-    this.syntheticLog = [...(snap.synthetic ?? [])];
-    this.absent = new Set(snap.absent ?? []);
-    for (const { id, elf } of snap.programs) this.addProgram(new PublicKey(id), elf);
-    for (const a of snap.accounts) {
-      this.setAccountRaw(new PublicKey(a.key), { lamports: a.lamports, data: Buffer.from(a.data), owner: new PublicKey(a.owner), executable: a.executable });
-      this.provenance.set(a.key, a.provenance);
+  /** Replace all state (programs, accounts, clock, logs, labels) with `snapshot`. */
+  restore(snapshot: Snapshot): void {
+    if (this.#undo.length > 0) throw new FutraError('cannot restore a snapshot inside sandbox() or atomic()');
+    this.#vm = Fork.#newVm();
+    this.#programs.clear();
+    this.#provenance.clear();
+    this.#absent.clear();
+    this.#labels.clear();
+    for (const p of snapshot.programs) this.addProgram(p.address, p.elf);
+    for (const a of snapshot.accounts) {
+      this.#write(a.address, {
+        lamports: a.lamports,
+        data: Buffer.from(a.data),
+        owner: new PublicKey(a.owner),
+        executable: a.executable,
+      });
+      this.#provenance.set(a.address, a.provenance);
     }
-    if (!this.provenance.has(this.payer.publicKey.toBase58())) this.fundPayer();
-    this.forkSlot = snap.forkSlot;
-    this.setClock(snap.clock);
+    for (const key of snapshot.absent) this.#absent.add(key);
+    for (const [key, value] of Object.entries(snapshot.labels)) this.#labels.set(key, value);
+    this.#synthetic = snapshot.synthetic.map((s) => ({ ...s }));
+    this.#impersonations = new Map(snapshot.impersonations.map((i) => [i.address, i.transactions]));
+    this.#forkSlot = snapshot.forkSlot;
+    if (!this.getAccount(this.payer.publicKey)) this.#fundPayer();
+    this.setClock(snapshot.clock);
   }
 
-  /** Content hash over all tracked accounts and the clock: equal hashes mean equal state. */
-  stateHash(): string {
-    const h = createHash('sha256');
-    const snap = this.snapshot();
-    h.update(`${snap.clock.slot}:${snap.clock.unixTimestamp}`);
-    for (const a of snap.accounts) h.update(a.key).update(a.owner).update(String(a.lamports)).update(a.data);
-    return h.digest('hex');
-  }
-
-  async save(path: string) {
+  /** Write a snapshot file that `Fork.open` can restore offline. */
+  async save(path: string): Promise<void> {
     await writeSnapshot(path, this.snapshot());
   }
 
-  static async fromSnapshot(path: string, opts: ForkOptions = {}): Promise<Fork> {
-    const f = await Fork.create(opts);
-    f.restore(await readSnapshot(path));
-    return f;
-  }
-
-  /**
-   * Every direct write made to the fork since it was created (or since the restored snapshot was
-   * taken, which carries its own log). Unlike `provenance`, which describes each account's current
-   * bytes, this log is append-only: funding a trader stays recorded after a program spends it.
-   */
-  syntheticInputs(): { key: string; reason: string; slot: string }[] {
-    return [...this.syntheticLog];
-  }
-
-  /** Signers whose signature was impersonated in committed transactions, with counts. */
-  impersonations(): { key: string; transactions: number }[] {
-    return [...this.impersonationLog].map(([key, transactions]) => ({ key, transactions }));
-  }
-}
-
-function seed32(label: string): Uint8Array {
-  return createHash('sha256').update(label).digest();
-}
-
-function dedupe(keys: PublicKey[]): PublicKey[] {
-  const seen = new Set<string>();
-  return keys.filter((k) => (seen.has(k.toBase58()) ? false : (seen.add(k.toBase58()), true)));
-}
-
-async function withRetry<T>(fn: () => Promise<T>, attempts = 5): Promise<T> {
-  let last: unknown;
-  for (let i = 0; i < attempts; i++) {
-    try {
-      return await fn();
-    } catch (e) {
-      last = e;
-      await new Promise((r) => setTimeout(r, 500 * 2 ** i));
+  /** SHA-256 over the clock and every tracked account. Equal hashes mean equal state. */
+  stateHash(): string {
+    const hash = createHash('sha256');
+    const clock = this.#vm.getClock();
+    hash.update(`${clock.slot}:${clock.unixTimestamp}`);
+    for (const key of [...this.#provenance.keys()].sort()) {
+      const account = this.getAccount(key);
+      if (!account) continue;
+      hash.update(key).update(account.owner.toBase58()).update(account.lamports.toString()).update(account.data);
     }
+    return hash.digest('hex');
   }
-  throw last;
+
+  // ------------------------------------------------------------------ audit
+
+  /** Append-only log of direct writes. Entries stay after a program later rewrites the account. */
+  syntheticWrites(): SyntheticWrite[] {
+    return this.#synthetic.map((s) => ({ ...s }));
+  }
+
+  /** Signers impersonated in committed transactions, with how many transactions each signed. */
+  impersonations(): Impersonation[] {
+    return [...this.#impersonations]
+      .map(([key, transactions]) => ({ address: key, transactions }))
+      .sort((a, b) => a.address.localeCompare(b.address));
+  }
+
+  /** Attach metadata to the fork; labels are saved in snapshots. */
+  setLabel(key: string, value: string): void {
+    this.#labels.set(key, value);
+  }
+
+  label(key: string): string | undefined {
+    return this.#labels.get(key);
+  }
+
+  // ------------------------------------------------------------------ internals
+
+  #write(key: string, account: Account): void {
+    this.#vm.setAccount({
+      address: address(key),
+      lamports: kitLamports(account.lamports),
+      data: new Uint8Array(account.data),
+      programAddress: address(account.owner.toBase58()),
+      executable: account.executable,
+      space: BigInt(account.data.length),
+    } as never);
+  }
+
+  #recordSynthetic(key: string, reason: SyntheticReason): void {
+    this.#provenance.set(key, { kind: 'synthetic', reason: describeReason(reason) });
+    this.#synthetic.push({ address: key, kind: reason.kind, detail: reason.detail, slot: this.slot() });
+  }
+
+  #fundPayer(): void {
+    const key = this.payer.publicKey.toBase58();
+    this.#write(key, {
+      lamports: PAYER_BALANCE,
+      data: Buffer.alloc(0),
+      owner: SystemProgram.programId,
+      executable: false,
+    });
+    this.#provenance.set(key, { kind: 'synthetic', reason: 'fee payer' });
+  }
 }
 
-const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
-function toBase58(bytes: Uint8Array): string {
-  let n = BigInt('0x' + (Buffer.from(bytes).toString('hex') || '0'));
-  let s = '';
-  while (n > 0n) {
-    s = B58[Number(n % 58n)] + s;
-    n /= 58n;
-  }
-  for (const b of bytes) {
-    if (b !== 0) break;
-    s = '1' + s;
-  }
-  return s;
+function isTokenProgram(owner: PublicKey): boolean {
+  return owner.equals(TOKEN_PROGRAM_ID) || owner.equals(TOKEN_2022_PROGRAM_ID);
+}
+
+function seed(label: string): Uint8Array {
+  return createHash('sha256').update(`futra:${label}`).digest();
+}
+
+function unique(keys: string[]): string[] {
+  return [...new Set(keys)];
 }
