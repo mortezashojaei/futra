@@ -1,0 +1,655 @@
+import {
+  ASSOCIATED_TOKEN_PROGRAM_ID,
+  createAssociatedTokenAccountIdempotentInstruction,
+  getAssociatedTokenAddressSync,
+  NATIVE_MINT,
+  TOKEN_PROGRAM_ID,
+} from '@solana/spl-token';
+import { type Keypair, type PublicKey, SystemProgram } from '@solana/web3.js';
+import bs58 from 'bs58';
+import { type AddressLike, toPublicKey } from '../../core/address.js';
+import { fromBaseUnits, toBaseUnits } from '../../core/amount.js';
+import { FutraError, TransactionFailedError } from '../../core/errors.js';
+import type { Fork } from '../../core/fork.js';
+import type { SuccessfulTransaction, TransactionResult } from '../../core/transaction.js';
+import {
+  EVENT_AUTHORITY,
+  JLP_POOL,
+  KNOWN_KEEPERS,
+  KNOWN_MINTS,
+  PERPETUALS,
+  PROGRAM_ID,
+  positionAddress,
+  positionRequestAddress,
+  type Side,
+  TRANSFER_AUTHORITY,
+  USD_DECIMALS,
+} from './constants.js';
+import { DovesOracle } from './oracle.js';
+import {
+  accountDiscriminator,
+  type CustodyAccount,
+  decodeAccount,
+  IDL,
+  instruction,
+  type PoolAccount,
+  type PositionAccount,
+  sideArg,
+  toBigInt,
+  u64,
+} from './program.js';
+
+export interface JupiterPerpsOptions {
+  /** Pool to load. Default: the JLP pool. */
+  pool?: AddressLike;
+  /** Keeper to impersonate for fills and liquidations. Default: `FUTRA_JUPITER_KEEPER`, then a known keeper. */
+  keeper?: AddressLike;
+}
+
+export interface Custody {
+  symbol: string;
+  address: PublicKey;
+  mint: PublicKey;
+  decimals: number;
+  isStable: boolean;
+  /** Pool vault holding this custody's tokens. */
+  tokenAccount: PublicKey;
+  oracle: DovesOracle;
+}
+
+export interface Market {
+  symbol: string;
+  price: number;
+  isStable: boolean;
+  /** Accepts new positions (a non-stable custody with increases enabled). */
+  tradable: boolean;
+  custody: PublicKey;
+}
+
+export interface Trader {
+  name: string;
+  keypair: Keypair;
+  publicKey: PublicKey;
+}
+
+export interface Position {
+  address: PublicKey;
+  owner: PublicKey;
+  market: string;
+  collateralToken: string;
+  side: Side;
+  /** False once the program has closed or liquidated it (size zero). */
+  open: boolean;
+  sizeUsd: number;
+  collateralUsd: number;
+  entryPrice: number;
+  realisedPnlUsd: number;
+  /** Unix seconds. */
+  openTime: number;
+  updateTime: number;
+}
+
+export interface OpenPositionParams {
+  market: string;
+  side: Side;
+  /** Notional in USD. */
+  sizeUsd: number;
+  /** Collateral in tokens: the market asset for longs, a stablecoin for shorts. */
+  collateral: number;
+  /** Stablecoin posted as short collateral. Default USDC. */
+  collateralToken?: string;
+  /** Maximum accepted price deviation from the oracle, as a fraction. Default 0.02. */
+  slippage?: number;
+}
+
+export interface OpenPositionResult {
+  position: PublicKey;
+  request: SuccessfulTransaction;
+  fill: SuccessfulTransaction;
+}
+
+export interface ClosePositionOptions {
+  /** Reduce by this notional; omit to close the entire position. */
+  sizeUsd?: number;
+  slippage?: number;
+}
+
+export interface ClosePositionResult {
+  request: SuccessfulTransaction;
+  fill: SuccessfulTransaction;
+  /** Net change of the trader's wallet in the collateral asset (native SOL included for SOL). */
+  received: number;
+  receivedToken: string;
+}
+
+const DEFAULT_SLIPPAGE = 0.02;
+const TRADER_LAMPORTS = 10n * 1_000_000_000n;
+
+/**
+ * Jupiter Perpetuals running from its original mainnet program inside a `Fork`.
+ *
+ * State changes go through the program's own instructions, in the same two-step flow mainnet
+ * uses: the trader signs a request, then a keeper (impersonated) fills it. The synthetic inputs
+ * are oracle prices, the balances given to local traders, and the keeper's signature, and all
+ * three are logged.
+ */
+export class JupiterPerps {
+  readonly pool: PublicKey;
+  /** Signer impersonated for fills and liquidations. */
+  keeper: PublicKey;
+  readonly #custodies = new Map<string, Custody>();
+  #requestCounter = 1n;
+
+  private constructor(
+    readonly fork: Fork,
+    options: JupiterPerpsOptions,
+  ) {
+    this.pool = toPublicKey(options.pool ?? JLP_POOL);
+    const configured = options.keeper ?? process.env.FUTRA_JUPITER_KEEPER;
+    this.keeper = configured ? toPublicKey(configured) : (KNOWN_KEEPERS[0] as PublicKey);
+    fork.errors.register(PROGRAM_ID.toBase58(), IDL.errors);
+  }
+
+  /**
+   * Load the program, pool, custodies, vaults, mints and oracles into `fork`. Only accounts the
+   * fork does not already hold are fetched, so this runs offline on a restored snapshot.
+   */
+  static async load(fork: Fork, options: JupiterPerpsOptions = {}): Promise<JupiterPerps> {
+    const perps = new JupiterPerps(fork, options);
+    await fork.fetchProgram(PROGRAM_ID);
+    await fork.fetch([PERPETUALS, perps.pool, EVENT_AUTHORITY]);
+    const { custodies } = perps.#decode<PoolAccount>('Pool', perps.pool);
+    await fork.fetch(custodies);
+    await fork.fetch(
+      custodies.flatMap((c) => {
+        const d = perps.#decode<CustodyAccount>('Custody', c);
+        return [d.tokenAccount, d.mint, d.dovesAgOracle, d.oracle.oracleAccount];
+      }),
+    );
+    perps.#indexCustodies(custodies);
+    perps.refreshOracles();
+    return perps;
+  }
+
+  #indexCustodies(custodies: PublicKey[]): void {
+    for (const address of custodies) {
+      const d = this.#decode<CustodyAccount>('Custody', address);
+      const symbol = KNOWN_MINTS[d.mint.toBase58()] ?? d.mint.toBase58().slice(0, 6);
+      this.#custodies.set(symbol, {
+        symbol,
+        address,
+        mint: d.mint,
+        decimals: d.decimals,
+        isStable: d.isStable,
+        tokenAccount: d.tokenAccount,
+        oracle: new DovesOracle(this.fork, d.dovesAgOracle, symbol),
+      });
+    }
+  }
+
+  #decode<T>(name: 'Pool' | 'Custody' | 'Position', address: PublicKey): T {
+    return decodeAccount<T>(name, this.fork.requireAccount(address).data);
+  }
+
+  /** Decode one of the program's accounts in the fork with the IDL (`Pool`, `Custody`, `Position`). */
+  decode(name: 'Pool' | 'Custody' | 'Position', address: AddressLike): Record<string, unknown> {
+    return this.#decode(name, toPublicKey(address));
+  }
+
+  // ------------------------------------------------------------------ markets and prices
+
+  custodies(): Custody[] {
+    return [...this.#custodies.values()];
+  }
+
+  custody(symbol: string): Custody {
+    const custody = this.#custodies.get(symbol) ?? this.#custodies.get(symbol.toUpperCase());
+    if (!custody) {
+      throw new FutraError(`unknown token ${symbol}; this pool has ${[...this.#custodies.keys()].join(', ')}`);
+    }
+    return custody;
+  }
+
+  markets(): Market[] {
+    return this.custodies().map((c) => ({
+      symbol: c.symbol,
+      price: c.oracle.read().price,
+      isStable: c.isStable,
+      tradable: !c.isStable && this.#decode<CustodyAccount>('Custody', c.address).permissions.allowIncreasePosition,
+      custody: c.address,
+    }));
+  }
+
+  /** Oracle price the program will use. */
+  price(symbol: string): number {
+    return this.custody(symbol).oracle.read().price;
+  }
+
+  /** Publish an oracle price (a synthetic input) and keep every other feed fresh. */
+  setPrice(symbol: string, price: number): void {
+    this.custody(symbol).oracle.write(price, this.fork.now());
+    this.refreshOracles();
+  }
+
+  /**
+   * Re-publish every oracle at the current fork time, keeping prices. Mainnet keepers post a fresh
+   * price with every fill, and the program rejects prices older than the custody's maximum age.
+   */
+  refreshOracles(): void {
+    const now = this.fork.now();
+    for (const custody of this.#custodies.values()) custody.oracle.refresh(now);
+  }
+
+  /** Move time forward with fresh oracles. Borrow fees accrue inside the program. */
+  advance(seconds: number): void {
+    this.fork.advance(seconds);
+    this.refreshOracles();
+  }
+
+  // ------------------------------------------------------------------ traders
+
+  /** A local trader with a deterministic address, funded synthetically, e.g. `{ USDC: 1000 }`. */
+  createTrader(name: string, balances: Readonly<Record<string, number>> = {}): Trader {
+    const keypair = this.fork.wallet(`trader:${name}`);
+    const trader = { name, keypair, publicKey: keypair.publicKey };
+    this.fork.airdrop(trader.publicKey, TRADER_LAMPORTS);
+    for (const [symbol, amount] of Object.entries(balances)) this.fund(trader, symbol, amount);
+    return trader;
+  }
+
+  /** Add `amount` tokens to a trader's wallet (synthetic). */
+  fund(trader: Trader, symbol: string, amount: number): void {
+    const { mint, decimals } = this.custody(symbol);
+    const current = this.fork.tokenBalance(getAssociatedTokenAddressSync(mint, trader.publicKey));
+    this.fork.setTokenBalance(trader.publicKey, mint, current + toBaseUnits(amount, decimals));
+  }
+
+  /** Token balance of a wallet's associated token account. */
+  balance(owner: Trader | AddressLike, symbol: string): number {
+    const { mint, decimals } = this.custody(symbol);
+    const key = isTrader(owner) ? owner.publicKey : toPublicKey(owner);
+    return fromBaseUnits(this.fork.tokenBalance(getAssociatedTokenAddressSync(mint, key, true)), decimals);
+  }
+
+  // ------------------------------------------------------------------ positions
+
+  positionAddress(owner: AddressLike, market: string, side: Side, collateralToken = 'USDC'): PublicKey {
+    const custody = this.custody(market);
+    const collateral = side === 'long' ? custody : this.custody(collateralToken);
+    return positionAddress(toPublicKey(owner), this.pool, custody.address, collateral.address, side);
+  }
+
+  /**
+   * Open or increase a position the way mainnet does: the trader signs
+   * `createIncreasePositionMarketRequest`, then one second later the keeper fills it with
+   * `increasePosition4` at the oracle price and closes the request. Atomic: if the fill fails,
+   * the request is undone too and the error is thrown.
+   */
+  openPosition(trader: Trader, params: OpenPositionParams): OpenPositionResult {
+    const custody = this.custody(params.market);
+    const collateral = params.side === 'long' ? custody : this.custody(params.collateralToken ?? 'USDC');
+    const position = positionAddress(trader.publicKey, this.pool, custody.address, collateral.address, params.side);
+    const counter = this.#requestCounter++;
+    const positionRequest = positionRequestAddress(position, counter, 'increase');
+    const positionRequestAta = getAssociatedTokenAddressSync(collateral.mint, positionRequest, true);
+    const price = this.price(params.market);
+    const slippage = params.slippage ?? DEFAULT_SLIPPAGE;
+    const limit = params.side === 'long' ? price * (1 + slippage) : price * (1 - slippage);
+
+    return this.fork.atomic(() => {
+      const request = this.fork.send(
+        [
+          instruction(
+            'createIncreasePositionMarketRequest',
+            {
+              owner: trader.publicKey,
+              fundingAccount: getAssociatedTokenAddressSync(collateral.mint, trader.publicKey),
+              perpetuals: PERPETUALS,
+              pool: this.pool,
+              position,
+              positionRequest,
+              positionRequestAta,
+              custody: custody.address,
+              collateralCustody: collateral.address,
+              inputMint: collateral.mint,
+              tokenProgram: TOKEN_PROGRAM_ID,
+              associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+              systemProgram: SystemProgram.programId,
+              eventAuthority: EVENT_AUTHORITY,
+              program: PROGRAM_ID,
+            },
+            {
+              params: {
+                sizeUsdDelta: u64(toBaseUnits(params.sizeUsd, USD_DECIMALS)),
+                collateralTokenDelta: u64(toBaseUnits(params.collateral, collateral.decimals)),
+                side: sideArg(params.side),
+                priceSlippage: u64(toBaseUnits(limit, USD_DECIMALS)),
+                jupiterMinimumOut: null,
+                counter: u64(counter),
+              },
+            },
+          ),
+        ],
+        { signers: [trader.keypair] },
+      );
+      this.advance(1); // the program refuses to fill a request in the second it was created
+      const fill = this.#keeperSend('fill the increase request', [
+        instruction(
+          'increasePosition4',
+          {
+            keeper: this.keeper,
+            perpetuals: PERPETUALS,
+            pool: this.pool,
+            positionRequest,
+            positionRequestAta,
+            position,
+            ...this.#oracleAccounts(custody, collateral),
+            tokenProgram: TOKEN_PROGRAM_ID,
+            eventAuthority: EVENT_AUTHORITY,
+            program: PROGRAM_ID,
+          },
+          { params: {} },
+        ),
+        this.#closeRequest(trader.publicKey, positionRequest, positionRequestAta, position, collateral),
+      ]);
+      return { position, request, fill };
+    });
+  }
+
+  /**
+   * Close or reduce a position: the trader signs `createDecreasePositionMarketRequest`, the keeper
+   * fills it with `decreasePosition4`, then `closePositionRequest3` forwards the proceeds to the
+   * trader. Atomic, like `openPosition`.
+   */
+  closePosition(trader: Trader, position: AddressLike, options: ClosePositionOptions = {}): ClosePositionResult {
+    const address = toPublicKey(position);
+    const state = this.position(address);
+    if (!state.open) throw new FutraError(`position ${address.toBase58()} is not open`);
+    if (!state.owner.equals(trader.publicKey))
+      throw new FutraError(`position ${address.toBase58()} is not ${trader.name}'s`);
+    const custody = this.custody(state.market);
+    const collateral = this.custody(state.collateralToken);
+    const counter = this.#requestCounter++;
+    const positionRequest = positionRequestAddress(address, counter, 'decrease');
+    const positionRequestAta = getAssociatedTokenAddressSync(collateral.mint, positionRequest, true);
+    const receivingAccount = getAssociatedTokenAddressSync(collateral.mint, trader.publicKey);
+    const entire = options.sizeUsd === undefined || options.sizeUsd >= state.sizeUsd;
+    const slippage = options.slippage ?? DEFAULT_SLIPPAGE;
+    const price = this.price(state.market);
+    const limit = state.side === 'long' ? price * (1 - slippage) : price * (1 + slippage);
+    const isNative = collateral.mint.equals(NATIVE_MINT);
+    const wallet = () =>
+      this.fork.tokenBalance(receivingAccount) +
+      (isNative ? (this.fork.getAccount(trader.publicKey)?.lamports ?? 0n) : 0n);
+
+    return this.fork.atomic(() => {
+      const before = wallet();
+      const request = this.fork.send(
+        [
+          createAssociatedTokenAccountIdempotentInstruction(
+            trader.publicKey,
+            receivingAccount,
+            trader.publicKey,
+            collateral.mint,
+          ),
+          instruction(
+            'createDecreasePositionMarketRequest',
+            {
+              owner: trader.publicKey,
+              receivingAccount,
+              perpetuals: PERPETUALS,
+              pool: this.pool,
+              position: address,
+              positionRequest,
+              positionRequestAta,
+              custody: custody.address,
+              collateralCustody: collateral.address,
+              desiredMint: collateral.mint,
+              tokenProgram: TOKEN_PROGRAM_ID,
+              associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+              systemProgram: SystemProgram.programId,
+              eventAuthority: EVENT_AUTHORITY,
+              program: PROGRAM_ID,
+            },
+            {
+              params: {
+                collateralUsdDelta: u64(0n),
+                sizeUsdDelta: u64(entire ? 0n : toBaseUnits(options.sizeUsd ?? 0, USD_DECIMALS)),
+                priceSlippage: u64(toBaseUnits(limit, USD_DECIMALS)),
+                jupiterMinimumOut: null,
+                entirePosition: entire,
+                counter: u64(counter),
+              },
+            },
+          ),
+        ],
+        { signers: [trader.keypair] },
+      );
+      this.advance(1);
+      const fill = this.#keeperSend('fill the decrease request', [
+        instruction(
+          'decreasePosition4',
+          {
+            keeper: this.keeper,
+            owner: trader.publicKey,
+            transferAuthority: TRANSFER_AUTHORITY,
+            perpetuals: PERPETUALS,
+            pool: this.pool,
+            positionRequest,
+            positionRequestAta,
+            position: address,
+            ...this.#oracleAccounts(custody, collateral),
+            tokenProgram: TOKEN_PROGRAM_ID,
+            eventAuthority: EVENT_AUTHORITY,
+            program: PROGRAM_ID,
+          },
+          { params: {} },
+        ),
+        this.#closeRequest(
+          trader.publicKey,
+          positionRequest,
+          positionRequestAta,
+          address,
+          collateral,
+          receivingAccount,
+        ),
+      ]);
+      const received = fromBaseUnits(wallet() - before, collateral.decimals);
+      return { request, fill, received, receivedToken: collateral.symbol };
+    });
+  }
+
+  /**
+   * Ask the program to liquidate. A refusal is returned (`ok: false`), not thrown. If the position
+   * was updated in the current second, the clock first moves forward so the oracle publish time
+   * is newer than the position, as it always is by the time a mainnet keeper acts.
+   */
+  liquidate(position: AddressLike, { signer }: { signer?: AddressLike } = {}): TransactionResult {
+    const address = toPublicKey(position);
+    const as = signer ? toPublicKey(signer) : this.keeper;
+    this.#ensureFreshPrice(address);
+    return this.fork.send([this.#liquidateInstruction(address, as)], { impersonate: [as], allowFailure: true });
+  }
+
+  /** Whether the program would liquidate the position now. Changes nothing. */
+  isLiquidatable(position: AddressLike): boolean {
+    const address = toPublicKey(position);
+    return this.fork.sandbox(() => {
+      this.#ensureFreshPrice(address);
+      return this.fork.simulate([this.#liquidateInstruction(address, this.keeper)], { impersonate: [this.keeper] }).ok;
+    });
+  }
+
+  /**
+   * The oracle price at which the program starts accepting liquidation, found by bisection over
+   * simulated `liquidateFullPosition4` calls at the current fork time. The program decides at each
+   * probe, so fees, accrued borrow interest and its own rounding are all included. Changes nothing.
+   *
+   * @returns the price, or `null` if the position is closed or cannot be liquidated by price.
+   */
+  liquidationPrice(position: AddressLike, { tolerance = 1e-4 }: { tolerance?: number } = {}): number | null {
+    const address = toPublicKey(position);
+    const state = this.position(address);
+    if (!state.open) return null;
+    const { oracle } = this.custody(state.market);
+    return this.fork.sandbox(() => {
+      this.#ensureFreshPrice(address);
+      const ix = this.#liquidateInstruction(address, this.keeper);
+      const now = this.fork.now();
+      const liquidatableAt = (price: number) => {
+        oracle.write(price, now);
+        return this.fork.simulate([ix], { impersonate: [this.keeper] }).ok;
+      };
+      const start = oracle.read().price;
+      if (liquidatableAt(start)) return start;
+      const step = state.side === 'long' ? 0.5 : 2;
+      let safe = start;
+      let unsafe = start * step;
+      for (let i = 0; i < 40 && !liquidatableAt(unsafe); i++) {
+        safe = unsafe;
+        unsafe *= step;
+      }
+      if (!liquidatableAt(unsafe)) return null;
+      while (Math.abs(unsafe - safe) / start > tolerance) {
+        const mid = (unsafe + safe) / 2;
+        if (liquidatableAt(mid)) unsafe = mid;
+        else safe = mid;
+      }
+      return unsafe;
+    });
+  }
+
+  /** A position in the fork. */
+  position(address: AddressLike): Position {
+    const key = toPublicKey(address);
+    const d = this.#decode<PositionAccount>('Position', key);
+    const symbol = (custody: PublicKey) =>
+      this.custodies().find((c) => c.address.equals(custody))?.symbol ?? custody.toBase58();
+    const sizeUsd = fromBaseUnits(toBigInt(d.sizeUsd), USD_DECIMALS);
+    return {
+      address: key,
+      owner: d.owner,
+      market: symbol(d.custody),
+      collateralToken: symbol(d.collateralCustody),
+      side: d.side.long ? 'long' : 'short',
+      open: sizeUsd > 0,
+      sizeUsd,
+      collateralUsd: fromBaseUnits(toBigInt(d.collateralUsd), USD_DECIMALS),
+      entryPrice: fromBaseUnits(toBigInt(d.price), USD_DECIMALS),
+      realisedPnlUsd: fromBaseUnits(BigInt.asIntN(64, toBigInt(d.realisedPnlUsd)), USD_DECIMALS),
+      openTime: Number(toBigInt(d.openTime)),
+      updateTime: Number(toBigInt(d.updateTime)),
+    };
+  }
+
+  /** Copy a live mainnet position into the fork. */
+  async fetchPosition(address: AddressLike): Promise<Position> {
+    await this.fork.fetch([address]);
+    return this.position(address);
+  }
+
+  /**
+   * Every position account a wallet has in this pool on mainnet, copied into the fork. Includes
+   * closed ones (`open: false`); the program keeps position accounts after they close. Needs an
+   * RPC that serves `getProgramAccounts`.
+   */
+  async fetchPositions(owner: AddressLike): Promise<Position[]> {
+    const accounts = await this.fork.query((rpc) =>
+      rpc.getProgramAccounts(PROGRAM_ID, {
+        dataSlice: { offset: 0, length: 0 },
+        filters: [
+          { memcmp: { offset: 0, bytes: bs58.encode(accountDiscriminator('Position')) } },
+          { memcmp: { offset: 8, bytes: toPublicKey(owner).toBase58() } },
+          { memcmp: { offset: 40, bytes: this.pool.toBase58() } },
+        ],
+      }),
+    );
+    const addresses = accounts.map((a) => a.pubkey);
+    await this.fork.fetch(addresses, { refresh: true });
+    return addresses.map((a) => this.position(a)).sort((a, b) => b.sizeUsd - a.sizeUsd);
+  }
+
+  // ------------------------------------------------------------------ internals
+
+  #oracleAccounts(custody: Custody, collateral: Custody) {
+    return {
+      custody: custody.address,
+      custodyDovesPriceAccount: custody.oracle.address,
+      custodyPythnetPriceAccount: custody.oracle.address,
+      collateralCustody: collateral.address,
+      collateralCustodyDovesPriceAccount: collateral.oracle.address,
+      collateralCustodyPythnetPriceAccount: collateral.oracle.address,
+      collateralCustodyTokenAccount: collateral.tokenAccount,
+    };
+  }
+
+  #closeRequest(
+    owner: PublicKey,
+    positionRequest: PublicKey,
+    positionRequestAta: PublicKey,
+    position: PublicKey,
+    collateral: Custody,
+    ownerAta = getAssociatedTokenAddressSync(collateral.mint, owner),
+  ) {
+    return instruction('closePositionRequest3', {
+      keeper: this.keeper,
+      owner,
+      ownerAta,
+      pool: this.pool,
+      positionRequest,
+      positionRequestAta,
+      position,
+      custody: this.#decode<PositionAccount>('Position', position).custody,
+      mint: collateral.mint,
+      tokenProgram: TOKEN_PROGRAM_ID,
+      systemProgram: SystemProgram.programId,
+      associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+      mintCustody: collateral.address,
+      eventAuthority: EVENT_AUTHORITY,
+      program: PROGRAM_ID,
+    });
+  }
+
+  #liquidateInstruction(position: PublicKey, signer: PublicKey) {
+    const state = this.position(position);
+    return instruction(
+      'liquidateFullPosition4',
+      {
+        signer,
+        perpetuals: PERPETUALS,
+        pool: this.pool,
+        position,
+        ...this.#oracleAccounts(this.custody(state.market), this.custody(state.collateralToken)),
+        eventAuthority: EVENT_AUTHORITY,
+        program: PROGRAM_ID,
+      },
+      { params: {} },
+    );
+  }
+
+  /** The program only accepts oracle prices published after the position's last update. */
+  #ensureFreshPrice(position: PublicKey): void {
+    const updated = BigInt(this.position(position).updateTime);
+    const now = this.fork.now();
+    if (now <= updated) this.advance(Number(updated - now) + 1);
+  }
+
+  #keeperSend(action: string, instructions: Parameters<Fork['send']>[0]): SuccessfulTransaction {
+    try {
+      return this.fork.send(instructions, { impersonate: [this.keeper] });
+    } catch (error) {
+      if (error instanceof TransactionFailedError && error.result.error.name === 'InvalidKeeper') {
+        throw new FutraError(
+          `Jupiter Perps rejected keeper ${this.keeper.toBase58()} (InvalidKeeper) trying to ${action}. ` +
+            'Keepers may have rotated: set FUTRA_JUPITER_KEEPER to the signer of a recent increasePosition4 transaction.',
+          { cause: error },
+        );
+      }
+      throw error;
+    }
+  }
+}
+
+function isTrader(value: Trader | AddressLike): value is Trader {
+  return typeof value === 'object' && 'keypair' in value;
+}
