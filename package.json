@@ -1,38 +1,65 @@
 {
   "name": "futra",
   "version": "0.1.0",
-  "description": "Fork, manipulate and backtest real Solana markets locally — original protocol programs, in-process, deterministic.",
+  "description": "Fork live Solana markets into an in-process SVM and run their original programs: Jupiter Perps and World prediction markets, with provenance, snapshots, scenarios and backtests.",
+  "keywords": [
+    "solana",
+    "svm",
+    "litesvm",
+    "fork",
+    "simulation",
+    "perps",
+    "jupiter",
+    "prediction-markets",
+    "backtest",
+    "testing"
+  ],
+  "homepage": "https://github.com/mortezashojaei/futra#readme",
+  "bugs": {
+    "url": "https://github.com/mortezashojaei/futra/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mortezashojaei/futra.git"
+  },
   "license": "Apache-2.0",
   "type": "module",
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./schema/scenario.schema.json": "./schema/scenario.schema.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "bin": {
-    "futra": "dist/cli.js"
+    "futra": "dist/cli/bin.js"
   },
   "files": [
     "dist",
-    "README.md",
-    "docs"
+    "schema",
+    "NOTICE",
+    "src"
   ],
+  "sideEffects": false,
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && cp src/protocols/jupiter-perps/idl.json dist/protocols/jupiter-perps/idl.json",
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "format": "biome check --write .",
     "test": "vitest run",
-    "mf": "tsx src/cli.ts"
+    "test:unit": "vitest run test/unit",
+    "schema": "tsx scripts/emit-schema.ts",
+    "futra": "tsx src/cli/bin.ts",
+    "check": "npm run lint && npm run typecheck && npm test",
+    "prepublishOnly": "npm run check && npm run build"
   },
-  "keywords": [
-    "solana",
-    "perps",
-    "jupiter",
-    "fork",
-    "simulation",
-    "backtest",
-    "litesvm",
-    "testing"
-  ],
   "dependencies": {
     "@coral-xyz/anchor": "^0.29.0",
     "@solana/kit": "^8.6.0",
@@ -40,9 +67,11 @@
     "@solana/web3.js": "^1.99.0",
     "bs58": "^6.0.0",
     "commander": "^15.1.0",
-    "litesvm": "^1.6.3"
+    "litesvm": "^1.6.3",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
     "@types/node": "^26.6.11",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",

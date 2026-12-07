@@ -1,6 +1,8 @@
-node_modules
-dist
-.futra
+node_modules/
+dist/
+.futra/
 *.fsnap
-.scratch
+*.tgz
 .env
+.env.*
+!.env.example
