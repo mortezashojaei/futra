@@ -1,5 +1,13 @@
 # Futra
 
+<p align="center">
+  <a href="https://github.com/mortezashojaei/futra/raw/main/media/futra-demo.mp4">
+    <img src="https://raw.githubusercontent.com/mortezashojaei/futra/main/media/futra-demo.gif" alt="Futra in 30 seconds: the exact liquidation price of a live Jupiter Perps position, settling a live World prediction market, and a reproducible scenario" width="100%">
+  </a>
+  <br>
+  <sub>30-second demo with real Futra output. <a href="https://github.com/mortezashojaei/futra/raw/main/media/futra-demo.mp4">Watch the full-quality video (MP4, 1080p)</a>.</sub>
+</p>
+
 **Know what a live Solana market will do to your money before it happens.**
 
 Futra copies a protocol's production program and live state from mainnet into an in-process SVM
