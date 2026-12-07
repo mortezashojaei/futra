@@ -1,0 +1,117 @@
+import { readFileSync } from 'node:fs';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { main } from '../../src/cli/main.js';
+import type { Io } from '../../src/cli/output.js';
+import { Fork, JupiterPerps, runBacktest, runScenario, type Snapshot, syntheticPath } from '../../src/index.js';
+import { cachedSnapshot, canPrepare } from './fixtures.js';
+
+const JLP = '.futra/jlp.fsnap';
+const WORLD = '.futra/world.fsnap';
+const example = (name: string) => JSON.parse(readFileSync(`examples/scenarios/${name}.json`, 'utf8')) as unknown;
+
+function capture(): Io & { out: string[]; err: string[] } {
+  const out: string[] = [];
+  const err: string[] = [];
+  return { out, err, color: false, stdout: (t) => out.push(t), stderr: (t) => err.push(t) };
+}
+
+describe.skipIf(!canPrepare(JLP))('scenarios and backtests on Jupiter Perps', () => {
+  let base: Snapshot;
+
+  beforeAll(async () => {
+    base = await cachedSnapshot(JLP, async (f) => {
+      await JupiterPerps.load(f);
+    });
+  });
+
+  it('reproduces a scenario bit for bit from the same snapshot', async () => {
+    const first = await runScenario(example('squeeze-liquidation'), Fork.fromSnapshot(base));
+    const second = await runScenario(example('squeeze-liquidation'), Fork.fromSnapshot(base));
+    expect(first.passed).toBe(true);
+    expect(second.stateHash).toBe(first.stateHash);
+    expect(second.values).toEqual(first.values);
+    expect(first.impersonations).toHaveLength(1);
+  });
+
+  it('stops at the first failed expectation and reports the rest as skipped', async () => {
+    const report = await runScenario(
+      {
+        name: 'expects too much',
+        protocol: 'jupiter-perps',
+        traders: { a: { USDC: 10 } },
+        steps: [
+          { do: 'expectBalance', trader: 'a', token: 'USDC', min: 11 },
+          { do: 'advance', by: '1h' },
+        ],
+      },
+      Fork.fromSnapshot(base),
+    );
+    expect(report.passed).toBe(false);
+    expect(report.steps.map((s) => [s.ok, s.error])).toEqual([
+      [false, "a's USDC balance is 10, expected at least 11"],
+      [false, 'skipped after an earlier failure'],
+    ]);
+  });
+
+  it('runs a deterministic backtest through the program', async () => {
+    const run = async () => {
+      const perps = await JupiterPerps.load(Fork.fromSnapshot(base));
+      const bars = syntheticPath({ start: perps.price('SOL'), bars: 48, volatility: 0.02, seed: 11 });
+      return runBacktest({
+        perps,
+        market: 'SOL',
+        bars,
+        strategy: (ctx) => {
+          if (ctx.index === 1) ctx.open({ side: 'short', sizeUsd: 5000, collateral: 250 });
+        },
+      });
+    };
+    const a = await run();
+    expect(a.events[0]?.type).toBe('open');
+    expect(a.events.at(-1)?.type).toMatch(/close|liquidation/);
+    expect((await run()).events).toEqual(a.events);
+  });
+
+  it('CLI: runs a scenario from a snapshot and prints JSON', async () => {
+    const io = capture();
+    const code = await main(['--snapshot', JLP, '--json', 'run', 'examples/scenarios/borrow-fees-over-time.json'], io);
+    expect(code).toBe(0);
+    const report = JSON.parse(io.out.join('\n'));
+    expect(report.passed).toBe(true);
+    expect(report.values.day30).toBeGreaterThan(report.values.day0);
+  });
+
+  it('CLI: lists markets in a table', async () => {
+    const io = capture();
+    expect(await main(['--snapshot', JLP, 'perps', 'markets'], io)).toBe(0);
+    expect(io.out.join('\n')).toMatch(/SOL\s+[\d,.]+\s+perp market/);
+  });
+});
+
+describe('CLI errors', () => {
+  it('exits 2 on usage errors', async () => {
+    const io = capture();
+    expect(await main(['perps', 'nope'], io)).toBe(2);
+    expect(io.err.join('\n')).toMatch(/unknown command 'nope'/);
+  });
+
+  it('exits 1 with a readable message for an invalid scenario', async () => {
+    const io = capture();
+    expect(await main(['run', 'package.json'], io)).toBe(1);
+    expect(io.err.join('\n')).toMatch(/invalid scenario:\n {2}- protocol: /);
+  });
+
+  it('prints the scenario JSON Schema', async () => {
+    const io = capture();
+    expect(await main(['schema'], io)).toBe(0);
+    expect(JSON.parse(io.out.join('\n')).title).toBe('Futra scenario');
+  });
+});
+
+describe.skipIf(!canPrepare(WORLD, { needsGpa: true }))('scenarios on World', () => {
+  it('runs the settlement example against a market in the snapshot', async () => {
+    const io = capture();
+    expect(await main(['--snapshot', WORLD, 'run', 'examples/scenarios/world-settlement.json'], io)).toBe(0);
+    expect(io.out.join('\n')).toMatch(/PASS/);
+  });
+});
