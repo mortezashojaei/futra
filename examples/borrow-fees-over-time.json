@@ -1,0 +1,12 @@
+{
+  "name": "Holding a long for 30 days: borrow fees pull the liquidation price up",
+  "traders": { "bob": { "SOL": 10 } },
+  "steps": [
+    { "do": "open", "trader": "bob", "market": "SOL", "side": "long", "sizeUsd": 2000, "collateral": 4, "as": "long" },
+    { "do": "liquidationPrice", "position": "long", "as": "liqDay0" },
+    { "do": "advance", "duration": "30d" },
+    { "do": "liquidationPrice", "position": "long", "as": "liqDay30" },
+    { "do": "close", "position": "long" },
+    { "do": "expect", "position": "long", "open": false }
+  ]
+}
