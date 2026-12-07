@@ -1,9 +1,11 @@
 import type { PublicKey } from '@solana/web3.js';
-import type { JupiterPerps, OpenPositionParams, PositionState, Trader } from '../protocols/jupiter-perps/index.js';
+import { FutraError } from '../core/errors.js';
+import type { JupiterPerps, OpenPositionParams, Position, Trader } from '../protocols/jupiter-perps/index.js';
 
-/** One price observation. `high`/`low` are optional; when present they are tested for liquidation. */
+/** One price observation. When `high`/`low` are given, liquidation is tested at the adverse one. */
 export interface Bar {
-  t: number; // unix seconds
+  /** Unix seconds. */
+  t: number;
   close: number;
   high?: number;
   low?: number;
@@ -12,37 +14,39 @@ export interface Bar {
 export interface StrategyContext {
   bar: Bar;
   index: number;
+  /** Oracle price for this bar (its close). */
   price: number;
-  position: PositionState | null;
+  /** The strategy's open position, if any. */
+  position: Position | null;
   trader: Trader;
-  jup: JupiterPerps;
-  open(p: Omit<OpenPositionParams, 'market'>): Promise<void>;
-  close(): Promise<void>;
+  perps: JupiterPerps;
+  open(params: Omit<OpenPositionParams, 'market'>): void;
+  close(): void;
 }
 
-export type Strategy = (ctx: StrategyContext) => void | Promise<void>;
+export type Strategy = (context: StrategyContext) => void | Promise<void>;
 
 export interface BacktestOptions {
-  jup: JupiterPerps;
+  perps: JupiterPerps;
   market: string;
-  bars: Bar[];
+  bars: readonly Bar[];
   strategy: Strategy;
-  /** Starting synthetic balances. Default `{ USDC: 10_000 }`. */
-  initial?: Record<string, number>;
-  /** Close any open position after the last bar so the result is fully realised. Default true. */
+  /** Starting balances (synthetic). Default `{ USDC: 10_000 }`. */
+  initial?: Readonly<Record<string, number>>;
+  /** Close an open position after the last bar so all PnL is realised. Default true. */
   closeAtEnd?: boolean;
 }
 
 export interface TradeEvent {
   index: number;
   t: number;
-  type: 'open' | 'close' | 'liquidated';
+  type: 'open' | 'close' | 'liquidation';
   price: number;
-  side?: string;
-  sizeUsd?: number;
-  /** Collateral posted, valued at the oracle price when posted. */
+  side: 'long' | 'short';
+  sizeUsd: number;
+  /** Collateral posted, in USD at the oracle price when posted. */
   costUsd?: number;
-  /** Proceeds returned to the wallet, valued at the oracle price when received. */
+  /** Proceeds returned to the wallet, in USD at the oracle price when received. */
   receivedUsd?: number;
 }
 
@@ -50,130 +54,152 @@ export interface BacktestResult {
   market: string;
   bars: number;
   events: TradeEvent[];
+  trades: number;
   liquidations: number;
-  /** Wallet value in USD at the first and last bar's oracle prices (exact token balances). */
+  /** Proceeds received minus collateral posted, over all trades. A liquidation returns nothing. */
+  realisedPnlUsd: number;
+  /** Wallet value at the first and last bar's oracle prices (exact balances, excluding the rent float). */
   startValueUsd: number;
   endValueUsd: number;
-  /** Sum over trades of proceeds received minus collateral posted (a liquidation returns nothing). */
-  realisedPnlUsd: number;
-  /** Mark-to-market equity per bar. ESTIMATE: wallet + collateral + linear PnL, fees excluded. */
+  /** ESTIMATE per bar: wallet + collateral + linear unrealised PnL, fees excluded. */
   equityEstimateUsd: number[];
   maxDrawdownEstimate: number;
+  /** What is and is not real about this result. */
   notes: string[];
 }
 
 /**
- * Replays a price path against a forked JLP pool. Every open, close and liquidation is executed
- * by the original Jupiter Perps program, so fees, borrow interest and liquidation thresholds are
- * the program's own. What is NOT historical: the rest of the pool state (utilisation, other
- * markets, open interest) stays as it was at the fork, only moved by the backtest's own trades.
+ * Replay a price path against a forked pool with a strategy. Every open, close and liquidation is
+ * executed by the original Jupiter Perps program, so fees, borrow interest and liquidation
+ * thresholds are the program's own. Prices come from `bars` (synthetic inputs); the rest of the
+ * pool (utilisation, other markets) stays as it was at the fork, moved only by these trades.
  */
-export async function runBacktest(o: BacktestOptions): Promise<BacktestResult> {
-  const { jup, market, bars } = o;
-  if (bars.length === 0) throw new Error('no bars');
-  const trader = jup.createTrader('backtest', o.initial ?? { USDC: 10_000 });
+export async function runBacktest(options: BacktestOptions): Promise<BacktestResult> {
+  const { perps, market, bars, strategy } = options;
+  const first = bars[0];
+  if (!first) throw new FutraError('a backtest needs at least one bar');
+  const trader = perps.createTrader('backtest', options.initial ?? { USDC: 10_000 });
   const events: TradeEvent[] = [];
   const equity: number[] = [];
-  let position: PublicKey | null = null;
-  let liquidations = 0;
+  let address: PublicKey | null = null;
 
-  // Native SOL counts: closing a SOL long pays out unwrapped lamports, and request/position
-  // account rent is paid from (and refunded to) the trader's lamports.
+  // SOL longs pay out unwrapped lamports, and account rent is paid from (and refunded to) the
+  // trader's lamports, so lamports count, measured against the rent float the trader starts with.
+  const lamports = () => perps.fork.getAccount(trader.publicKey)?.lamports ?? 0n;
+  const rentFloat = lamports();
   const walletUsd = () => {
-    let v = (Number(jup.fork.getAccount(trader.publicKey)?.lamports ?? 0n) / 1e9) * jup.price('SOL');
-    for (const c of jup.custodies.values()) {
-      const b = jup.balance(trader, c.symbol);
-      if (b) v += b * (c.isStable ? 1 : jup.price(c.symbol));
-    }
-    return v;
+    let value = (Number(lamports() - rentFloat) / 1e9) * perps.price('SOL');
+    for (const c of perps.custodies())
+      value += perps.balance(trader, c.symbol) * (c.isStable ? 1 : perps.price(c.symbol));
+    return value;
   };
-  const current = () => {
-    if (!position) return null;
-    const s = jup.getPosition(position);
-    return s.open ? s : null;
+  const current = (): Position | null => {
+    if (!address) return null;
+    const p = perps.position(address);
+    return p.open ? p : null;
+  };
+  const close = (index: number, bar: Bar) => {
+    const p = current();
+    if (!p) return;
+    const r = perps.closePosition(trader, p.address);
+    const px = perps.custody(r.receivedToken).isStable ? 1 : perps.price(r.receivedToken);
+    events.push({
+      index,
+      t: bar.t,
+      type: 'close',
+      price: bar.close,
+      side: p.side,
+      sizeUsd: p.sizeUsd,
+      receivedUsd: r.received * px,
+    });
+    address = null;
   };
 
-  jup.setPrice(market, bars[0].close);
+  perps.setPrice(market, first.close);
   const startValueUsd = walletUsd();
 
   for (const [index, bar] of bars.entries()) {
-    if (index > 0) jup.advance(Math.max(1, bar.t - bars[index - 1].t));
+    const previous = bars[index - 1];
+    if (previous) perps.advance(Math.max(1, bar.t - previous.t));
 
-    // Adverse intrabar extreme first: a keeper would liquidate there even if the bar recovers.
+    // Adverse extreme first: a keeper liquidates there even if the bar recovers by its close.
     const open = current();
     if (open) {
       const adverse = open.side === 'long' ? bar.low : bar.high;
-      if (adverse !== undefined) jup.setPrice(market, adverse);
-      if (await jup.isLiquidatable(open.address)) {
-        const r = await jup.liquidate(open.address);
-        if (r.ok) {
-          liquidations++;
-          events.push({ index, t: bar.t, type: 'liquidated', price: jup.price(market), side: open.side, sizeUsd: open.sizeUsd });
-          position = null;
-        }
+      if (adverse !== undefined) perps.setPrice(market, adverse);
+      if (perps.isLiquidatable(open.address) && perps.liquidate(open.address).ok) {
+        events.push({
+          index,
+          t: bar.t,
+          type: 'liquidation',
+          price: perps.price(market),
+          side: open.side,
+          sizeUsd: open.sizeUsd,
+        });
+        address = null;
       }
     }
-    jup.setPrice(market, bar.close);
+    perps.setPrice(market, bar.close);
 
-    const ctx: StrategyContext = {
+    await strategy({
       bar,
       index,
       price: bar.close,
       position: current(),
       trader,
-      jup,
-      open: async (p) => {
-        const r = await jup.openPosition(trader, { ...p, market });
-        position = r.position;
-        const collateralPx = p.side === 'long' ? jup.price(market) : 1;
-        events.push({ index, t: bar.t, type: 'open', price: jup.getPosition(r.position).entryPrice, side: p.side, sizeUsd: p.sizeUsd, costUsd: p.collateral * collateralPx });
+      perps,
+      open: (params) => {
+        const result = perps.openPosition(trader, { ...params, market });
+        address = result.position;
+        const collateralPrice = params.side === 'long' ? perps.price(market) : 1;
+        events.push({
+          index,
+          t: bar.t,
+          type: 'open',
+          price: perps.position(result.position).entryPrice,
+          side: params.side,
+          sizeUsd: params.sizeUsd,
+          costUsd: params.collateral * collateralPrice,
+        });
       },
-      close: async () => {
-        const s = current();
-        if (!s) return;
-        const r = await jup.closePosition(trader, s.address);
-        const px = jup.custody(r.receivedToken).isStable ? 1 : jup.price(r.receivedToken);
-        events.push({ index, t: bar.t, type: 'close', price: bar.close, side: s.side, sizeUsd: s.sizeUsd, receivedUsd: r.received * px });
-        position = null;
-      },
-    };
-    await o.strategy(ctx);
+      close: () => close(index, bar),
+    });
 
-    const s = current();
-    const unrealised = s ? s.sizeUsd * (bar.close / s.entryPrice - 1) * (s.side === 'long' ? 1 : -1) : 0;
-    equity.push(walletUsd() + (s ? s.collateralUsd + unrealised : 0));
+    const p = current();
+    const unrealised = p ? p.sizeUsd * (bar.close / p.entryPrice - 1) * (p.side === 'long' ? 1 : -1) : 0;
+    equity.push(walletUsd() + (p ? p.collateralUsd + unrealised : 0));
   }
 
-  if ((o.closeAtEnd ?? true) && current()) {
-    const s = current()!;
-    const r = await jup.closePosition(trader, s.address);
-    const px = jup.custody(r.receivedToken).isStable ? 1 : jup.price(r.receivedToken);
-    events.push({ index: bars.length - 1, t: bars[bars.length - 1].t, type: 'close', price: bars[bars.length - 1].close, side: s.side, sizeUsd: s.sizeUsd, receivedUsd: r.received * px });
-  }
+  const last = bars[bars.length - 1] as Bar;
+  if (options.closeAtEnd ?? true) close(bars.length - 1, last);
 
-  const endValueUsd = walletUsd();
-  let peak = -Infinity;
-  let maxDd = 0;
-  for (const e of equity) {
-    peak = Math.max(peak, e);
-    maxDd = Math.max(maxDd, (peak - e) / peak);
-  }
   return {
     market,
     bars: bars.length,
     events,
-    liquidations,
+    trades: events.filter((e) => e.type === 'open').length,
+    liquidations: events.filter((e) => e.type === 'liquidation').length,
+    realisedPnlUsd: events.reduce((sum, e) => sum + (e.receivedUsd ?? 0) - (e.costUsd ?? 0), 0),
     startValueUsd,
-    endValueUsd,
-    realisedPnlUsd: events.reduce((a, e) => a + (e.receivedUsd ?? 0) - (e.costUsd ?? 0), 0),
+    endValueUsd: walletUsd(),
     equityEstimateUsd: equity,
-    maxDrawdownEstimate: maxDd,
+    maxDrawdownEstimate: maxDrawdown(equity),
     notes: [
       'Opens, closes and liquidations were executed by the original Jupiter Perps program.',
-      'Oracle prices come from the supplied bars (synthetic input), not from Jupiter\'s historical oracle.',
-      'Pool state other than this backtest\'s own trades is frozen at the fork slot.',
-      'Liquidation is checked once per bar at the adverse extreme (high/low when provided).',
+      "Oracle prices come from the supplied bars (synthetic inputs), not from Jupiter's oracle history.",
+      "Pool state other than this backtest's own trades is frozen at the fork slot.",
+      'Liquidation is checked once per bar, at the adverse extreme when high/low are given.',
       'Wallet values for non-stable tokens are marked at the current oracle price.',
     ],
   };
+}
+
+function maxDrawdown(series: readonly number[]): number {
+  let peak = Number.NEGATIVE_INFINITY;
+  let worst = 0;
+  for (const value of series) {
+    peak = Math.max(peak, value);
+    if (peak > 0) worst = Math.max(worst, (peak - value) / peak);
+  }
+  return worst;
 }

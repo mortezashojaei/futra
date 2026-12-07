@@ -1,0 +1,27 @@
+{
+  "$schema": "https://unpkg.com/futra/schema/scenario.schema.json",
+  "name": "A SOL squeeze liquidates a 10x short at the program's own threshold",
+  "description": "Opens a real 10x SOL short through the keeper flow, asks the program for its exact liquidation price, checks that the program refuses just before it and liquidates just after it, then returns to the saved state.",
+  "protocol": "jupiter-perps",
+  "traders": { "alice": { "USDC": 1000 } },
+  "steps": [
+    {
+      "do": "open",
+      "trader": "alice",
+      "market": "SOL",
+      "side": "short",
+      "sizeUsd": 1000,
+      "collateral": 100,
+      "as": "short"
+    },
+    { "do": "snapshot", "name": "opened" },
+    { "do": "liquidationPrice", "position": "short", "as": "liquidationPrice" },
+    { "do": "price", "market": "SOL", "toLiquidation": "short", "beyond": "-0.05%" },
+    { "do": "liquidate", "position": "short", "expect": "refused" },
+    { "do": "price", "market": "SOL", "toLiquidation": "short", "beyond": "+0.05%" },
+    { "do": "liquidate", "position": "short", "expect": "success" },
+    { "do": "expect", "position": "short", "open": false },
+    { "do": "restore", "name": "opened" },
+    { "do": "expect", "position": "short", "open": true }
+  ]
+}

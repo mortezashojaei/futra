@@ -1,55 +1,95 @@
 import { readFile } from 'node:fs/promises';
+import { FutraError } from '../core/errors.js';
 import type { Bar } from './engine.js';
 
 /**
- * Read bars from CSV with a header containing `t` (unix seconds or ISO date) and `close`,
- * optionally `high` and `low`. `price` is accepted as an alias for `close`.
+ * Bars from a CSV file with a header row. Needs a time column (`t`, `time` or `timestamp`: unix
+ * seconds or an ISO date) and a price column (`close` or `price`); `high` and `low` are optional.
  */
 export async function barsFromCsv(path: string): Promise<Bar[]> {
   const lines = (await readFile(path, 'utf8')).split(/\r?\n/).filter((l) => l.trim() && !l.startsWith('#'));
-  const header = lines[0].split(',').map((h) => h.trim().toLowerCase());
-  const col = (n: string) => header.indexOf(n);
-  const ti = col('t') >= 0 ? col('t') : col('time') >= 0 ? col('time') : col('timestamp');
-  const ci = col('close') >= 0 ? col('close') : col('price');
-  if (ti < 0 || ci < 0) throw new Error(`${path}: CSV needs columns t (or time/timestamp) and close (or price)`);
-  const hi = col('high');
-  const lo = col('low');
-  return lines.slice(1).map((l) => {
-    const f = l.split(',');
-    const raw = f[ti].trim();
-    const t = /^\d+$/.test(raw) ? Number(raw) : Math.floor(Date.parse(raw) / 1000);
-    return { t, close: Number(f[ci]), high: hi >= 0 ? Number(f[hi]) : undefined, low: lo >= 0 ? Number(f[lo]) : undefined };
+  const header = (lines[0] ?? '').split(',').map((h) => h.trim().toLowerCase());
+  const column = (...names: string[]) => header.findIndex((h) => names.includes(h));
+  const time = column('t', 'time', 'timestamp');
+  const close = column('close', 'price');
+  const high = column('high');
+  const low = column('low');
+  if (time < 0 || close < 0)
+    throw new FutraError(`${path}: needs a time column (t/time/timestamp) and close (or price)`);
+  return lines.slice(1).map((line, i) => {
+    const fields = line.split(',').map((f) => f.trim());
+    const rawTime = fields[time] ?? '';
+    const t = /^\d+$/.test(rawTime) ? Number(rawTime) : Math.floor(Date.parse(rawTime) / 1000);
+    const number = (index: number) => (index >= 0 && fields[index] ? Number(fields[index]) : undefined);
+    const bar: Bar = { t, close: number(close) ?? Number.NaN, high: number(high), low: number(low) };
+    if (!Number.isFinite(bar.t) || !(bar.close > 0)) throw new FutraError(`${path}:${i + 2}: invalid row "${line}"`);
+    return bar;
   });
 }
 
 /**
- * Historical candles from Binance's public API. This is a CEX price, used as a PROXY for the
- * oracle path: Jupiter Perps itself reads Pyth Lazer via Doves, whose history is not served by
- * a public API (Pyth Benchmarks returned 404 and Hermes requires a key as of December 2026).
+ * Candles from Binance's public API, as a PROXY for the oracle path. Jupiter Perps reads Pyth
+ * Lazer prices through Doves, and that history has no public API (December 2026).
  */
-export async function barsFromBinance(symbol: string, interval: string, limit = 500, endTimeMs?: number): Promise<Bar[]> {
+export async function barsFromBinance(
+  symbol: string,
+  interval: string,
+  { limit = 500, endTimeMs }: { limit?: number; endTimeMs?: number } = {},
+): Promise<Bar[]> {
   const url = new URL('https://api.binance.com/api/v3/klines');
   url.searchParams.set('symbol', symbol);
   url.searchParams.set('interval', interval);
   url.searchParams.set('limit', String(Math.min(limit, 1000)));
   if (endTimeMs) url.searchParams.set('endTime', String(endTimeMs));
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`binance klines ${res.status}: ${await res.text()}`);
-  const rows = (await res.json()) as [number, string, string, string, string][];
-  return rows.map((r) => ({ t: Math.floor(r[0] / 1000), high: Number(r[2]), low: Number(r[3]), close: Number(r[4]) }));
+  const response = await fetch(url);
+  if (!response.ok) throw new FutraError(`Binance klines ${response.status}: ${await response.text()}`);
+  const rows = (await response.json()) as [number, string, string, string, string][];
+  return rows.map(([openTime, , high, low, close]) => ({
+    t: Math.floor(openTime / 1000),
+    high: Number(high),
+    low: Number(low),
+    close: Number(close),
+  }));
 }
 
-/** A deterministic synthetic path: geometric random walk from a seed (for stress tests, not history). */
-export function syntheticPath({ start, bars, stepSeconds = 3600, volatility = 0.01, drift = 0, seed = 1 }: { start: number; bars: number; stepSeconds?: number; volatility?: number; drift?: number; seed?: number }): Bar[] {
-  let s = seed >>> 0 || 1;
-  const rand = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32);
-  const gauss = () => Math.sqrt(-2 * Math.log(rand() || 1e-12)) * Math.cos(2 * Math.PI * rand());
-  const out: Bar[] = [];
-  let p = start;
+export interface SyntheticPathOptions {
+  start: number;
+  bars: number;
+  /** Seconds between bars. Default 3600. */
+  stepSeconds?: number;
+  /** Per-bar log-return standard deviation. Default 0.01. */
+  volatility?: number;
+  /** Per-bar log-return mean. Default 0. */
+  drift?: number;
+  seed?: number;
+}
+
+/** A seeded geometric random walk: the same options always give the same path. For stress tests, not history. */
+export function syntheticPath({
+  start,
+  bars,
+  stepSeconds = 3_600,
+  volatility = 0.01,
+  drift = 0,
+  seed = 1,
+}: SyntheticPathOptions): Bar[] {
+  let state = seed >>> 0 || 1;
+  const uniform = () => {
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+    return state / 2 ** 32;
+  };
+  const gaussian = () => Math.sqrt(-2 * Math.log(uniform() || 1e-12)) * Math.cos(2 * Math.PI * uniform());
+  const path: Bar[] = [];
+  let price = start;
   for (let i = 0; i < bars; i++) {
-    const next = p * Math.exp(drift + volatility * gauss());
-    out.push({ t: i * stepSeconds, close: next, high: Math.max(p, next) * (1 + volatility / 4), low: Math.min(p, next) * (1 - volatility / 4) });
-    p = next;
+    const next = price * Math.exp(drift + volatility * gaussian());
+    path.push({
+      t: i * stepSeconds,
+      close: next,
+      high: Math.max(price, next) * (1 + volatility / 4),
+      low: Math.min(price, next) * (1 - volatility / 4),
+    });
+    price = next;
   }
-  return out;
+  return path;
 }

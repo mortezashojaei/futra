@@ -1,0 +1,18 @@
+{
+  "$schema": "https://unpkg.com/futra/schema/scenario.schema.json",
+  "name": "World pays a winner in full, and only the operator can resolve",
+  "description": "Replace the market with one from `futra world markets`. Uses the holders already in the fork; set \"holders\": \"mainnet\" to settle every real holder too.",
+  "protocol": "world",
+  "market": "HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz",
+  "steps": [
+    { "do": "holder", "name": "alice", "side": "YES", "amount": 250 },
+    { "do": "holder", "name": "bob", "side": "NO", "amount": 100 },
+    { "do": "expectSolvent", "outcome": "YES" },
+    { "do": "resolve", "outcome": "YES", "signer": "11111111111111111111111111111112", "expect": "refused" },
+    { "do": "resolve", "outcome": "YES" },
+    { "do": "redeem", "holder": "alice" },
+    { "do": "redeem", "holder": "bob" },
+    { "do": "expectCash", "holder": "alice", "min": 250, "max": 250 },
+    { "do": "expectCash", "holder": "bob", "max": 0 }
+  ]
+}

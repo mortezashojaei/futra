@@ -1,0 +1,79 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import {
+  applyChange,
+  parseDuration,
+  parseScenario,
+  ScenarioValidationError,
+  scenarioJsonSchema,
+} from '../../src/index.js';
+
+const perps = (steps: unknown[]) => ({ name: 't', protocol: 'jupiter-perps', steps });
+
+function issues(input: unknown): string[] {
+  try {
+    parseScenario(input);
+  } catch (error) {
+    if (error instanceof ScenarioValidationError) return error.issues;
+    throw error;
+  }
+  return [];
+}
+
+describe('scenario schema', () => {
+  it('accepts every example scenario', () => {
+    for (const file of readdirSync('examples/scenarios')) {
+      expect(() => parseScenario(JSON.parse(readFileSync(`examples/scenarios/${file}`, 'utf8'))), file).not.toThrow();
+    }
+  });
+
+  it('applies defaults', () => {
+    const s = parseScenario(perps([{ do: 'liquidate', position: 'p' }]));
+    expect(s.steps[0]).toEqual({ do: 'liquidate', position: 'p', expect: 'success' });
+  });
+
+  it('explains what is wrong, with the path', () => {
+    expect(issues({ name: 't', steps: [] })[0]).toMatch(/^protocol: /);
+    expect(
+      issues(perps([{ do: 'open', trader: 'a', market: 'SOL', side: 'up', sizeUsd: 1, collateral: 1 }]))[0],
+    ).toMatch(/^steps\.0\.side: /);
+    expect(issues(perps([{ do: 'price', market: 'SOL' }]))).toContain(
+      'steps.0: price needs exactly one of set, change, toLiquidation',
+    );
+    expect(issues(perps([{ do: 'price', market: 'SOL', set: 1, change: '+1%' }]))).toHaveLength(1);
+    expect(issues(perps([{ do: 'advance', by: 'soon' }]))[0]).toMatch(/duration/);
+    expect(issues(perps([{ do: 'teleport' }]))[0]).toMatch(/^steps\.0\.do: /);
+  });
+
+  it('rejects unknown keys, so typos do not pass silently', () => {
+    expect(issues(perps([{ do: 'expect', position: 'p', open: true, opne: false }]))[0]).toMatch(/opne/);
+  });
+
+  it('rejects steps of another protocol', () => {
+    expect(issues(perps([{ do: 'resolve', outcome: 'YES' }])).length).toBeGreaterThan(0);
+  });
+
+  it('publishes a JSON Schema that matches the committed file', () => {
+    const schema = scenarioJsonSchema();
+    expect(schema.$id).toBe('https://unpkg.com/futra/schema/scenario.schema.json');
+    expect(JSON.parse(readFileSync('schema/scenario.schema.json', 'utf8'))).toEqual(schema);
+  });
+});
+
+describe('durations and price changes', () => {
+  it('parses durations', () => {
+    expect(parseDuration('90s')).toBe(90);
+    expect(parseDuration('15m')).toBe(900);
+    expect(parseDuration('1.5h')).toBe(5400);
+    expect(parseDuration('2d')).toBe(172_800);
+    expect(parseDuration(42)).toBe(42);
+    expect(() => parseDuration('2 weeks')).toThrow(RangeError);
+  });
+
+  it('applies relative and absolute changes', () => {
+    expect(applyChange(100, '+5%')).toBeCloseTo(105);
+    expect(applyChange(100, '-12.5%')).toBeCloseTo(87.5);
+    expect(applyChange(100, '+3')).toBe(103);
+    expect(() => applyChange(100, '5%')).toThrow(RangeError);
+  });
+});

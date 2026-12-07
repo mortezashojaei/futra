@@ -1,0 +1,15 @@
+{
+  "$schema": "https://unpkg.com/futra/schema/scenario.schema.json",
+  "name": "Holding a long for 30 days: borrow fees pull the liquidation price up",
+  "protocol": "jupiter-perps",
+  "traders": { "bob": { "SOL": 10 } },
+  "steps": [
+    { "do": "open", "trader": "bob", "market": "SOL", "side": "long", "sizeUsd": 2000, "collateral": 4, "as": "long" },
+    { "do": "liquidationPrice", "position": "long", "as": "day0" },
+    { "do": "advance", "by": "30d" },
+    { "do": "liquidationPrice", "position": "long", "as": "day30" },
+    { "do": "close", "position": "long" },
+    { "do": "expect", "position": "long", "open": false },
+    { "do": "expectBalance", "trader": "bob", "token": "SOL", "min": 6 }
+  ]
+}
