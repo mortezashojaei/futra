@@ -2,153 +2,162 @@
 
 **Know what a live Solana market will do to your money before it happens.**
 
-If you run a trading bot, a liquidation keeper, a vault, or a prediction market, the question
-that matters is *what will the protocol actually do when the market moves?* Where does this
-position get liquidated? Does my bot's order fill? If this event resolves YES right now, does
-every winner get paid?
+Futra copies a protocol's production program and live state from mainnet into an in-process SVM
+on your machine. It then plays the off-chain actors a plain fork is missing: keepers, oracle feeds
+and market operators.
 
-Today you answer that with formulas that drift from the program, mocks that skip the hard parts,
-or real money on mainnet. Futra answers it with the **real program**. It copies the
-production program and live market state from mainnet into your machine, plays the off-chain
-actors that a plain fork is missing (keepers, liquidators, oracle feeds, market operators), and
-lets you move prices, advance time, liquidate, resolve, pay out and rewind, in milliseconds and
-offline after the first fork. Every number comes from executing the unmodified mainnet program,
-and every input that is *not* real is logged.
+With that you can move prices, advance time, trade, liquidate, resolve, pay out and rewind. Each
+action takes milliseconds, and after the first fork everything runs offline.
 
-Who it is for:
+Every number Futra reports comes from executing the unmodified mainnet program. Every input that
+did not come from mainnet is logged.
 
-- **Perps traders and bot builders (Jupiter Perpetuals):** fill trades through Jupiter's real
-  keeper flow, find any live position's exact liquidation price, and test strategies against the
-  program instead of a model.
-- **Prediction-market teams and their market makers (World, world.xyz):** resolve any live market
-  as its operator, push every payout, and see before the event ends whether the vault covers all
-  winners and which wallets the program would refuse to pay (on the largest live market: 76
-  winning wallets, 3,865 CASH).
-
-```ts
-import { Fork, JupiterPerps } from 'futra';
-
-const jup = await JupiterPerps.fork(await Fork.create());          // live mainnet, ~0.4 s
-const alice = jup.createTrader('alice', { USDC: 1_000 });
-const { position } = await jup.openPosition(alice, { market: 'SOL', side: 'short', sizeUsd: 1_000, collateral: 100 });
-
-await jup.findLiquidationPrice(position);   // 65.2049: asked the program, not a formula
-jup.setPrice('SOL', 65.27);
-(await jup.liquidate(position)).ok;         // true: liquidated by the original program
-```
-
-```ts
-import { PublicKey } from '@solana/web3.js';
-import { Fork, World, settleMarket } from 'futra';
-
-const world = await World.fork(await Fork.create(), new PublicKey('Hcibq…'));   // live World market
-const report = await settleMarket(world, 'YES');   // operator resolves, then pushes every payout
-report.solvent;            // true: the vault covers every winning token
-report.failuresByReason;   // { InsufficientLamportsForSettlementAta: { wallets: 59, amount: 2349.4 }, … }
-```
-
-## Why this exists
-
-General-purpose tooling already brings Solana *state* locally: Surfpool forks mainnet lazily
-and even ships market-state templates, and LiteSVM runs programs in-process. What a fork of a
-real perps venue still cannot do on its own is **behave like the venue**:
-
-- **Nothing fills your orders.** Jupiter Perps executes every trade in two steps: the trader posts
-  a request, then an *allowlisted keeper* fills it. On a plain fork no keeper ever comes, and if you
-  try to be one the program answers `InvalidKeeper`. The allowlist lives in the program code, so no
-  account edit fixes it. Liquidations are keeper-only too.
-- **Prices cannot move legitimately.** The program reads Jupiter's Doves oracle, which keepers
-  refresh with Pyth Lazer-signed messages inside the same transaction as each fill. Nobody can sign
-  those locally.
-- **Formulas drift from programs.** "Where does this position get liquidated?" is usually
-  answered with a re-implemented formula. The program is the only source of truth.
-
-Futra fills exactly these gaps: it impersonates real keepers (signature checks off, every
-program authority check still on), writes oracle prices as **explicitly logged synthetic inputs**,
-and answers questions by **executing the program** (for example, bisecting over simulated
-liquidations).
-
-See [docs/RESEARCH.md](docs/RESEARCH.md) for the evidence: the tooling survey, the gap, a
-comparison of protocols (the suggested Drift is no longer executable on mainnet), and the
-feasibility experiment.
-
-## Quick start
-
-```bash
-git clone <this repo> && cd futra && npm install
-npx tsx examples/demo.ts                 # the 60-second tour against live mainnet
-```
+- **Perps traders, bot builders and risk teams (Jupiter Perpetuals):**
+  - Find any live position's exact liquidation price, as the program computes it.
+  - Fill trades through Jupiter's real request-and-keeper flow.
+  - Backtest strategies against the program instead of a model of it.
+- **Prediction-market teams and market makers (World, world.xyz):**
+  - Resolve any live market as its operator and push every payout.
+  - Before the event ends, see whether the vault covers every winner.
+  - See which wallets the program would refuse to pay.
 
 ```
-▸ Forked Jupiter Perps at mainnet slot 478737562 in 354ms
-  original program loaded (10.5 MB), 32 accounts
-▸ Alice opens a $1,000 SOL short with $100 USDC (10x)
-  request signed by Alice, filled by impersonated keeper H3dDE6K6… (168467 CU)
-▸ The program says it will liquidate at SOL = 65.2049 (+9.66%)
-  SOL 63.2488   → refused (InvalidPositionState)
-  SOL 65.1397   → refused (InvalidPositionState)
-  SOL 65.2702   → LIQUIDATED by the original program
-▸ Rewind to the checkpoint and replay
-  position open again: true, SOL back at 59.46
-```
-
-Use a private RPC for heavier use: `export FUTRA_RPC_URL=https://…`.
-
-## CLI
-
-```bash
-npx tsx src/cli.ts fork -o jlp.fsnap                    # freeze live state (program included) for offline, reproducible runs
-npx tsx src/cli.ts --snapshot jlp.fsnap markets
-npx tsx src/cli.ts liq-price <live position address>     # exact liquidation price of a real user's position
-npx tsx src/cli.ts --snapshot jlp.fsnap run examples/squeeze-liquidation.json
-npx tsx src/cli.ts --snapshot jlp.fsnap backtest examples/sma-crossover.mjs --binance 1h --bars 168
-```
-
-After `npm run build` the same commands are available as `futra …` (bin `dist/cli.js`).
-Add `--json` to any command for machine-readable output (bots, CI, agents).
-
-```
-$ futra liq-price 6fcYFEPgzK8X8dfS1itrXoCCmFM51jPaBnz1s1pAkiTH
-LONG BTC  size $3488.36  collateral $48.29  entry 47525.452267
-oracle 47434.6590  ->  program liquidates at 46994.5914 (-0.93%)
-```
-
-### World prediction markets
-
-```bash
-npx tsx src/cli.ts world markets -n 10                   # live markets ranked by outstanding YES (needs getProgramAccounts, e.g. Helius)
-npx tsx src/cli.ts world market <market>                 # state, group, holders
-npx tsx src/cli.ts world settle <market>                 # resolve YES and NO in turn, push every payout, report solvency and refusals
+$ futra perps position 2SLNSkFq6ogVFDwxWj3JTGXdYLBcRuowQq9omoE23dxp
+LONG BTC  $5,513.02 notional · $55.42 collateral · 99.5x
+entry 47,899.92 · oracle 47,987.86
+the program liquidates at 47,545.59 (-0.92% from the oracle)
 ```
 
 ```
 $ futra world settle HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz
-  if YES wins:
-    collateral  vault 16930.64 CASH vs 16930.04 winning tokens -> SOLVENT
-    payouts     226 wallets paid 13064.48 of 16930.04 CASH owed; vault after 3866.16
-    refused     10 wallets, 569.63 CASH: InsufficientFundsForRent
-    refused     59 wallets, 2349.40 CASH: InsufficientLamportsForSettlementAta
-    refused     7 wallets, 946.53 CASH: CouldNotInitPayoutReceiverSettlementAta
-  if NO wins:
-    collateral  vault 16930.64 CASH vs 16930.64 winning tokens -> SOLVENT
-    held by programs (e.g. market maker; World does not push these): 16930.64
-  impersonated: operator DDucv2DeUsTsg1rfAcWAnUSUVpqfdHEzxX66ARB2JYVg (227 tx)
+if YES wins
+  collateral  vault 16,930.64 CASH for 16,930.04 winning tokens → solvent
+  payouts     226 wallets paid 13,064.48 of 16,930.04 CASH owed
+  refused     59 wallets, 2,349.40 CASH: InsufficientLamportsForSettlementAta
+  refused     7 wallets, 946.53 CASH: CouldNotInitPayoutReceiverSettlementAta
+  refused     10 wallets, 569.63 CASH: InsufficientFundsForRent
 ```
 
-Every refusal above is the production program's own error: a push payout must create the
-winner's CASH token account, and the program refuses when the wallet cannot cover that rent.
-On mainnet World may pre-fund or pre-create those accounts outside this instruction; Futra
-shows exactly which wallets depend on that.
+Every refusal above is the production program's own error. A pushed payout has to create the
+winner's CASH token account, and the program refuses when the wallet cannot pay that account's
+rent.
 
-The `.env` file is loaded automatically: `FUTRA_RPC_URL=https://…` (gitignored).
+## Install
+
+```bash
+npm install futra          # library + CLI (Node 22 or later)
+npx futra --help
+```
+
+Futra forks from `https://api.mainnet-beta.solana.com` by default.
+
+- **Which RPC to use.** Some commands need an RPC that serves `getProgramAccounts`: World, and
+  `perps positions`. Helius, for example, does. Set it with `FUTRA_RPC_URL`, or pass `--rpc`.
+- **`.env` support.** The CLI reads a `.env` file in the working directory (see `.env.example`).
+- **Keys stay out of output.** RPC URLs are never printed with their API keys.
+
+## CLI
+
+```bash
+futra perps markets                          # pool tokens and oracle prices
+futra perps position <address>               # a live position and its liquidation price
+futra perps positions <wallet>               # all of a wallet's positions, with liquidation prices
+
+futra world markets -n 10                    # live markets by outstanding YES tokens
+futra world market <address>                 # state, group, holders
+futra world settle <address>                 # resolve YES and NO in turn, push every payout
+
+futra snapshot perps -o jlp.fsnap            # freeze live state, program bytes included
+futra snapshot world <address> -o world.fsnap
+futra --snapshot jlp.fsnap run examples/scenarios/squeeze-liquidation.json
+futra --snapshot jlp.fsnap backtest examples/strategies/sma-crossover.mjs --bars 336
+futra schema                                 # JSON Schema for scenario files
+```
+
+Global options:
+
+| Option | What it does |
+|---|---|
+| `--json` | Prints machine-readable output on stdout, for bots, CI and agents. Progress goes to stderr. |
+| `--snapshot <file>` | Runs offline from a saved fork. |
+| `--rpc <url>` | Sets the mainnet RPC to fork from. |
+| `--verbose` | Prints stack traces and program logs on errors. |
+
+Exit codes: `0` success, `1` failure (including a failing scenario), `2` usage error.
+
+## Library
+
+```ts
+import { Fork, JupiterPerps } from 'futra';
+
+const fork = new Fork();                                  // FUTRA_RPC_URL or the public endpoint
+const perps = await JupiterPerps.load(fork);              // program + pool + custodies + oracles
+const alice = perps.createTrader('alice', { USDC: 1_000 });
+
+const { position } = perps.openPosition(alice, { market: 'SOL', side: 'short', sizeUsd: 1_000, collateral: 100 });
+const threshold = perps.liquidationPrice(position);       // asked of the program, not a formula
+if (threshold === null) throw new Error('not liquidatable by price');
+
+perps.setPrice('SOL', threshold * 1.0001);
+perps.liquidate(position);                                // { ok: true, ... }: the keeper flow ran
+
+await fork.save('after.fsnap');                           // reopen with Fork.open('after.fsnap'), offline
+```
+
+```ts
+import { Fork, World } from 'futra';
+
+const fork = new Fork();
+const market = await World.load(fork, 'HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz');
+await market.fetchHolders();                              // every real holder, with their accounts
+
+const ifYes = fork.sandbox(() => market.settle('YES'));   // settle, report, then undo everything
+const ifNo = fork.sandbox(() => market.settle('NO'));
+ifYes.solvent;                                            // vault covers every winning token
+ifYes.refused;                                            // [{ reason, wallets, amount }]
+```
+
+### Design
+
+- **Network only when loading.** `fetch`, `load` and `fetchHolders` talk to mainnet. Everything
+  else is synchronous, local and deterministic. Loading skips accounts the fork already holds, so
+  the same code runs offline on a restored snapshot.
+- **Units.** The `Fork` uses base units (`bigint`). Protocol adapters use human units (`number`)
+  and convert exactly, with no floating-point drift into balances.
+- **What-ifs.** `fork.sandbox(fn)` runs `fn` and undoes everything it changed: accounts, clock and
+  logs. `fork.atomic(fn)` undoes only if `fn` throws. Opening and closing positions are atomic: a
+  rejected fill leaves no stray request behind.
+- **Provenance.** Every account knows where its bytes came from: `mainnet`, `executed` or
+  `synthetic`.
+- **Audit log.** `fork.syntheticWrites()` is an append-only log of direct writes, by kind.
+  `fork.impersonations()` lists every signer whose signature was skipped.
+- **Errors.** Failed transactions are decoded per program, for example
+  `{ name: 'InvalidKeeper', code: 6034, programId, instruction }`. `fork.send` throws
+  `TransactionFailedError` unless you pass `allowFailure: true`.
+
+| Area | Calls |
+|---|---|
+| Create and fetch | `new Fork({ rpcUrl })` · `Fork.open(path)` · `Fork.fromSnapshot(s)` · `fetch(addresses)` · `fetchProgram(id)` |
+| Execute | `send(ixs, { signers, impersonate })` · `simulate(...)` |
+| Time | `now()` · `advance(seconds)` · `setClock(...)` |
+| State | `getAccount` · `setAccount` · `patchAccount` · `setTokenBalance` · `airdrop` |
+| What-ifs | `sandbox(fn)` · `atomic(fn)` |
+| Snapshots | `snapshot()` · `restore(s)` · `save(path)` · `stateHash()` |
+| Audit | `provenanceOf(a)` · `syntheticWrites()` · `impersonations()` |
+| `JupiterPerps` | `load` · `markets` · `price` · `setPrice` · `advance` · `createTrader` · `openPosition` · `closePosition` · `liquidate` · `isLiquidatable` · `liquidationPrice` · `position` · `fetchPosition` · `fetchPositions` |
+| `World` | `load` · `listMarkets` · `state` · `holders` · `fetchHolders` · `createSyntheticHolder` · `resolve` · `redeem` · `settle` |
 
 ## Scenarios
 
-Declarative JSON that is easy to write by hand, generate with an agent, or commit next to a bot:
+Scenarios are JSON: you can write them by hand, generate them with an agent, review them in a pull
+request and run them in CI. Each file is validated against a published JSON Schema, so editors
+autocomplete steps and typos fail with a path such as `steps.3.side`.
 
 ```json
 {
-  "name": "SOL squeeze liquidates a 10x short at the program's own threshold",
+  "$schema": "https://unpkg.com/futra/schema/scenario.schema.json",
+  "name": "A SOL squeeze liquidates a 10x short at the program's own threshold",
+  "protocol": "jupiter-perps",
   "traders": { "alice": { "USDC": 1000 } },
   "steps": [
     { "do": "open", "trader": "alice", "market": "SOL", "side": "short", "sizeUsd": 1000, "collateral": 100, "as": "short" },
@@ -163,105 +172,107 @@ Declarative JSON that is easy to write by hand, generate with an agent, or commi
 }
 ```
 
-Steps: `open`, `close`, `price` (`set`, `change: "+5%"`, or `toLiquidation`), `advance`
-(`"30d"`), `liquidate` (`expect: success | refused`), `liquidationPrice`, `expect` (position open or
-closed, token balance bounds), `snapshot`, `restore`. The report lists every step's result,
-program errors by name, compute units, final positions, a **state hash** (equal hashes mean
-identical state), and **every synthetic input**.
+Steps available to every protocol: `advance` (`"by": "30d"`), `snapshot`, `restore`.
+
+| Protocol | Steps |
+|---|---|
+| `jupiter-perps` | `open`, `close`, `price` (`set`, `change: "+5%"` or `toLiquidation`), `liquidate`, `liquidationPrice`, `expect`, `expectBalance` |
+| `world` | `holder`, `resolve`, `redeem`, `settle`, `expectCash`, `expectSolvent` |
+
+The report includes:
+
+- every step's result, with program errors by name;
+- recorded values and the final state;
+- a summary of synthetic inputs by kind, and the impersonated signers;
+- a **state hash**. Two runs of the same scenario from the same snapshot produce the same hash.
 
 ## Backtesting
 
 ```js
-// examples/sma-crossover.mjs
-export default async function strategy(ctx) {
-  // ctx: { bar, index, price, position, open({ side, sizeUsd, collateral }), close(), jup, trader }
+// examples/strategies/sma-crossover.mjs
+export default function strategy(ctx) {
+  // ctx: { bar, index, price, position, open({ side, sizeUsd, collateral }), close(), trader, perps }
 }
 ```
 
-Each bar sets the oracle and advances time (so the program accrues borrow fees), checks
-liquidation at the bar's adverse extreme, then calls your strategy. Every open, close and
-liquidation is executed by the program. Results separate exact realised PnL (from actual token
-flows) from estimated mark-to-market equity.
+For each bar, the backtest:
 
-**This is price-path replay on current pool state, not historical replay.** The pool's
-utilisation, other markets and open interest stay as they were at the fork. See the limitations.
+1. publishes the bar's price;
+2. advances time, so borrow fees accrue inside the program;
+3. checks liquidation at the bar's adverse extreme (its low for a long, its high for a short);
+4. calls your strategy.
 
-## API
+The program executes every open, close and liquidation. Bars come from three sources:
 
-| | |
-|---|---|
-| `Fork.create({ rpcUrl })`, `Fork.fromSnapshot(path)` | new fork from mainnet or a snapshot |
-| `fork.load(keys)`, `fork.loadProgram(id)` | consistent-slot account fetch; production ELF from ProgramData |
-| `fork.send(ixs, { signers, impersonate })`, `fork.simulate(...)` | execute; failures carry decoded program errors (`error.name`) |
-| `fork.advance(seconds)`, `fork.setClock(...)` | time control |
-| `fork.setTokenBalance`, `fork.airdrop`, `fork.setAccount`, `fork.patchAccount` | cheats, each one logged |
-| `fork.snapshot()`, `fork.restore(s)`, `fork.save(path)`, `fork.stateHash()` | reproducibility |
-| `fork.provenance`, `fork.syntheticInputs()` | what is real, what was executed, what was written |
-| `JupiterPerps.fork(fork)`, `JupiterPerps.attach(fork)` | discover the JLP pool (or attach to a snapshot) |
-| `jup.markets`, `jup.price(sym)`, `jup.setPrice(sym, px)`, `jup.advance(s)` | market conditions |
-| `jup.createTrader(name, balances)`, `jup.balance(trader, sym)` | deterministic local traders |
-| `jup.openPosition`, `jup.closePosition`, `jup.liquidate`, `jup.isLiquidatable` | real protocol flows |
-| `jup.findLiquidationPrice(position)` | program-derived liquidation threshold |
-| `jup.loadPosition(address)`, `jup.getPosition(address)` | bring in and inspect live positions |
-| `runScenario(scenario, jup)`, `runBacktest({ jup, market, bars, strategy })` | higher-level runners |
-| `World.fork(fork, market)`, `World.attach(fork, market, group)` | fork a World market; group membership is detected by asking the program |
-| `world.state()`, `world.holders(side)`, `world.loadUsers(users)`, `world.position(user)` | market and holder state |
-| `world.resolve('YES' \| 'NO' \| bps)`, `world.redeem(user)` | operator resolution and pushed payout (impersonated operator) |
-| `world.createSyntheticHolder(name, side, amount)` | a local position with matching collateral, logged as synthetic |
-| `settleMarket(world, outcome, holders?)` | resolve and pay everyone; solvency, refusals by program error |
-| `fork.impersonations()` | which signers were impersonated, and how often |
+- a CSV file;
+- Binance klines, a labelled CEX proxy for the oracle;
+- a seeded random walk, the default.
+
+The result separates realised PnL, which comes from the actual token flows, from estimated
+mark-to-market equity.
+
+This is **price-path replay on current pool state**, not historical replay. See the limitations.
 
 ## What is real and what is synthetic
 
-| Real (mainnet state or program execution) | Synthetic (always logged) |
+| Real: mainnet state or program execution | Synthetic: always logged |
 |---|---|
-| Jupiter Perps program bytes (10.5 MB production ELF) | Oracle prices: direct writes to Doves `AgPriceFeed` price and timestamp |
-| Pool, custodies, vaults, mints at the fork slot | Trader token balances and SOL airdrops |
-| Every position, fee, borrow-interest and liquidation transition | Keeper signatures: impersonated, signature verification disabled |
-| SPL Token and ATA program behaviour | |
-| World `prediCt` program bytes (1 MB) and live markets, groups, vaults, holders | World: the operator's signature (impersonated) and the outcome you choose |
-| Every World resolution, burn and payout | Synthetic World holders (`createSyntheticHolder`): balances, supply and vault, all logged |
+| Jupiter Perps program (10.5 MB production ELF), pool, custodies, vaults, mints | Oracle prices: direct writes to Doves `AgPriceFeed` price and timestamp |
+| Every position, fee, borrow-interest and liquidation transition | Trader balances and SOL for rent; mint supply moves with them |
+| World `prediCt` program (1 MB) with live markets, groups, vaults and holders | Keeper and operator signatures (impersonated, verification off) |
+| Every World resolution, burn and payout | Synthetic World holders: balance, both supplies and vault collateral |
+| SPL Token, Token-2022 and Associated Token Account behaviour | The outcome you choose to resolve |
 
-Signature verification is off for the whole VM. Programs still enforce `is_signer`, owner and
-authority checks: impersonating someone who is not the token owner still fails (covered by tests).
+Signature verification is off for the whole VM, but programs still enforce their `is_signer`,
+owner and authority checks. For example, impersonating someone other than the token owner still
+fails. The tests cover this.
 
 ## Known limitations
 
-- **Two protocols.** Jupiter Perps (JLP pool) and World. Drift's production program is no longer
-  executable (see research).
-- **World: settlement side only.** Buying positions goes through DFlow and JanusFI (World's market
-  maker), which are not forked yet; scenarios start from real holders or synthetic ones. Split
-  outcomes (between 0 and 10000 bps) are not settled yet. World publishes no IDL: layouts and
-  instructions are reverse-engineered (docs/RESEARCH.md §6). Listing markets and holders needs an
-  RPC that allows `getProgramAccounts`.
-- **Closed-source target.** Behaviour is learned from the IDL, mainnet transactions and program
-  responses. `closePositionRequest3` was reverse-engineered from mainnet transactions (account names
-  inferred).
-- **Keepers can rotate.** Fills use keepers observed on mainnet in December 2026. If Jupiter
-  rotates them you get a clear `InvalidKeeper` message; set `FUTRA_JUP_KEEPER`.
-- **No historical state.** Standard RPC cannot serve accounts at past slots; backtests replay
-  prices over the forked state. Historical oracle data is not publicly available today; the
-  Binance source is a labelled CEX proxy.
-- **Frozen world.** Only your actions change the fork: no other traders, LPs or AUM refreshes.
-- **Instant execution.** Fills happen one simulated second after the request at the current
-  oracle price. Mainnet keeper latency and price drift are not modelled.
-- **Liquidations are checked when you ask** (or once per bar in backtests), not continuously.
-- **Market orders only.** Limit orders, TP/SL and the `instant*` instructions are not wrapped yet.
+- **Two protocols:** Jupiter Perps (JLP pool) and World. Drift's production program no longer runs
+  the protocol (see [research](docs/RESEARCH.md)).
+- **World: settlement only.**
+  - Buying goes through DFlow and World's market maker (JanusFI), which are not forked.
+    Scenarios start from real holders or synthetic ones.
+  - Split outcomes are not settled.
+  - World publishes no IDL; its layout is reverse-engineered.
+- **Closed-source programs.** Futra learns their behaviour from the IDL, mainnet transactions and
+  the programs' own responses. `closePositionRequest3` was reconstructed from mainnet transactions.
+- **Keepers can rotate.** Fills impersonate keepers seen on mainnet in December 2026. If Jupiter
+  rotates them, fills fail with a clear `InvalidKeeper` message. Set `FUTRA_JUPITER_KEEPER` to a
+  current keeper.
+- **No historical state.** Standard RPC cannot serve accounts at past slots, and Jupiter's oracle
+  history has no public API.
+- **Frozen market.** Only your actions change the fork: no other traders, LPs or AUM refreshes.
+  Fills land one second after the request, at the oracle price.
+- **On-demand liquidation.** Liquidation is checked when you ask, or once per bar in backtests,
+  not continuously.
+- **Market orders only.** Limit orders, TP/SL and the `instant*` instructions are not wrapped.
 
 ## Development
 
 ```bash
-npm test          # 29 tests; first run forks mainnet once into .futra/ (gitignored), then offline
-npm run typecheck
+npm install
+npm run check     # lint (Biome), typecheck, all tests
 npm run build
+npm run futra -- --help
 ```
 
-Snapshots contain Jupiter's and World's program binaries. They are gitignored and not
-redistributed by this repository; create them locally with `futra fork`. World tests need
-`FUTRA_RPC_URL` pointing at an RPC that allows `getProgramAccounts` on their first run.
+How the tests run:
+
+- **Unit tests** are offline.
+- **Integration tests** run against the original mainnet programs. Their first run forks mainnet
+  into `.futra/`, which is gitignored because it holds program binaries this repository does not
+  redistribute. Later runs are offline.
+- **World tests** need `FUTRA_RPC_URL` with `getProgramAccounts` for that first run.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and [docs/RESEARCH.md](docs/RESEARCH.md)
+for the evidence behind it.
 
 ## License
 
-Apache-2.0. The Jupiter Perps IDL in `src/protocols/jupiter-perps/idl.json` comes from the community
-repository `julianfssen/jupiter-perps-anchor-idl-parsing` (which carries no license file), with one
-instruction added by this project. See `NOTICE`.
+Apache-2.0. The Jupiter Perps IDL comes from the community repository
+`julianfssen/jupiter-perps-anchor-idl-parsing`, which has no license file. This project added
+one instruction to it. See [NOTICE](NOTICE).
+
+Futra is not affiliated with Jupiter or World.

@@ -158,7 +158,7 @@ collateral). Traders, liquidation-alert bots, vaults hedging JLP exposure, and r
 need to know *where* such a position dies and *how* it behaves under a move. Today that means a
 formula that can silently drift from the program (fee models change: the IDL already carries both
 `tradeImpactFeeScalar` and a newer `priceImpactBuffer`). With Futra,
-`futra liq-price <position>` asks the production program directly in about a second.
+`futra perps position <address>` asks the production program directly in about a second.
 
 ## 5. What is impossible or impractical
 
