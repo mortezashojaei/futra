@@ -5,6 +5,13 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-08
+
+### Changed
+
+- A rewritten README: what Futra answers, the five ways to use it (terminal, CI and monitoring,
+  backtests, the library, AI agents), and why the real program beats a model, devnet or a plain fork.
+
 ## [0.3.1] - 2026-12-08
 
 ### Fixed
