@@ -1,4 +1,5 @@
-import type { Command } from 'commander';
+import { type Command, InvalidArgumentError } from 'commander';
+import { isAddress } from '../core/address.js';
 import { Fork } from '../core/fork.js';
 import { type Io, styler, toJson } from './output.js';
 
@@ -46,4 +47,10 @@ export class CliContext {
   note(text: string): void {
     if (!this.options.json) this.io.stderr(this.style('dim', text));
   }
+}
+
+/** Commander argument parser for an account address (base58, 32 bytes). */
+export function parseAddress(value: string): string {
+  if (!isAddress(value)) throw new InvalidArgumentError(`expected a base58 Solana address, got "${value}"`);
+  return value;
 }

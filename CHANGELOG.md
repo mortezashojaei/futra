@@ -45,6 +45,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `futra perps position` with a wallet address printed "Invalid account discriminator". It now says
+  the address is a wallet and gives the `futra perps positions` command for it; any other account
+  that is not a JLP position, or one missing on mainnet, gets its own message
+  (`JupiterPerps.position()` checks the account before decoding). Address arguments of `perps` and
+  `world` commands that are not base58 addresses are usage errors (exit 2).
 - The README and research notes said refused World payouts came from wallets that could not pay
   token-account rent. Wallet SOL balances do not support that: some paid wallets hold no SOL and
   one refused wallet holds 0.62 SOL. The README and research notes now give the verified cause: the

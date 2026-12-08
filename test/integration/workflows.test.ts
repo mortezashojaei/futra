@@ -134,6 +134,23 @@ describe.skipIf(!canPrepare(JLP))('scenarios and backtests on Jupiter Perps', ()
     expect(JSON.parse(io.out.join('\n')).liquidatableByFeesIn).toBe(expected);
   });
 
+  it('CLI: perps position says what the address is when it is not a position', async () => {
+    const fork = Fork.fromSnapshot(base);
+    const perps = await JupiterPerps.load(fork);
+    const alice = perps.createTrader('alice', { USDC: 1000 });
+    const file = join(mkdtempSync(join(tmpdir(), 'futra-')), 'wallet.fsnap');
+    await fork.save(file);
+
+    const wallet = alice.publicKey.toBase58();
+    let io = capture();
+    expect(await main(['--snapshot', file, 'perps', 'position', wallet], io)).toBe(1);
+    expect(io.err.join('\n')).toContain(`${wallet} is a wallet, not a position; run: futra perps positions ${wallet}`);
+
+    io = capture();
+    expect(await main(['--snapshot', file, 'perps', 'position', perps.pool.toBase58()], io)).toBe(1);
+    expect(io.err.join('\n')).toContain(`${perps.pool.toBase58()} is not a Jupiter Perps position in this pool`);
+  });
+
   it('CLI: lists markets in a table', async () => {
     const io = capture();
     expect(await main(['--snapshot', JLP, 'perps', 'markets'], io)).toBe(0);
@@ -160,6 +177,18 @@ describe('CLI errors', () => {
     const io = capture();
     expect(await main(['perps', 'nope'], io)).toBe(2);
     expect(io.err.join('\n')).toMatch(/unknown command 'nope'/);
+  });
+
+  it('exits 2 when an address argument is not a base58 address', async () => {
+    for (const argv of [
+      ['perps', 'position', 'notanaddress'],
+      ['perps', 'positions', 'x'],
+      ['world', 'settle', '0x1234'],
+    ]) {
+      const io = capture();
+      expect(await main(argv, io)).toBe(2);
+      expect(io.err.join('\n')).toMatch(/expected a base58 Solana address/);
+    }
   });
 
   it('exits 2 when --after is not a positive duration', async () => {

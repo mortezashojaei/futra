@@ -592,6 +592,9 @@ export class JupiterPerps {
   /** A position in the fork. */
   position(address: AddressLike): Position {
     const key = toPublicKey(address);
+    if (!isPoolPosition(this.fork.requireAccount(key), this.pool)) {
+      throw new FutraError(`${key.toBase58()} is not a Jupiter Perps position in this pool`);
+    }
     const d = this.#decode<PositionAccount>('Position', key);
     const symbol = (custody: PublicKey) =>
       this.custodies().find((c) => c.address.equals(custody))?.symbol ?? custody.toBase58();
@@ -615,6 +618,7 @@ export class JupiterPerps {
   /** Copy a live mainnet position into the fork. */
   async fetchPosition(address: AddressLike): Promise<Position> {
     await this.fork.fetch([address]);
+    this.fork.requireAccount(address, 'not found on mainnet');
     return this.position(address);
   }
 

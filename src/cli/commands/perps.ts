@@ -1,7 +1,9 @@
+import { SystemProgram } from '@solana/web3.js';
 import { type Command, InvalidArgumentError } from 'commander';
+import { FutraError } from '../../core/errors.js';
 import { JupiterPerps, MAX_FEE_HORIZON, type Position } from '../../protocols/jupiter-perps/index.js';
 import { parseDuration } from '../../scenario/schema.js';
-import type { CliContext } from '../context.js';
+import { type CliContext, parseAddress } from '../context.js';
 import { formatPercent, formatPrice, formatUsd, table } from '../output.js';
 
 export function registerPerps(program: Command, cli: CliContext): void {
@@ -31,7 +33,7 @@ export function registerPerps(program: Command, cli: CliContext): void {
   perps
     .command('position')
     .description('a live position and the price at which the program would liquidate it')
-    .argument('<address>', 'position account')
+    .argument('<address>', 'position account (for a wallet, use perps positions)', parseAddress)
     .option(
       '--after <duration>',
       'also price liquidation after this much borrow-fee accrual, up to 30d (e.g. "7d", "12h")',
@@ -39,6 +41,10 @@ export function registerPerps(program: Command, cli: CliContext): void {
     )
     .action(async (address: string, options: { after?: number }) => {
       const jup = await JupiterPerps.load(await cli.fork());
+      await jup.fork.fetch([address]);
+      if (jup.fork.getAccount(address)?.owner.equals(SystemProgram.programId)) {
+        throw new FutraError(`${address} is a wallet, not a position; run: futra perps positions ${address}`);
+      }
       const position = await jup.fetchPosition(address);
       const row = analyse(jup, position);
       const outlook = position.open && options.after !== undefined ? afterFees(jup, position, options.after) : {};
@@ -50,7 +56,7 @@ export function registerPerps(program: Command, cli: CliContext): void {
   perps
     .command('positions')
     .description("a wallet's open positions with their liquidation prices (needs getProgramAccounts)")
-    .argument('<owner>', 'wallet address')
+    .argument('<owner>', 'wallet address', parseAddress)
     .option('--all', 'include closed position accounts')
     .option(
       '--sort <key>',

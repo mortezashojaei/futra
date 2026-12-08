@@ -1,7 +1,7 @@
 import type { PublicKey } from '@solana/web3.js';
 import { type Command, InvalidArgumentError } from 'commander';
 import { type MarketListing, type SettlementReport, World } from '../../protocols/world/index.js';
-import type { CliContext } from '../context.js';
+import { type CliContext, parseAddress } from '../context.js';
 import { formatNumber, table } from '../output.js';
 
 export function registerWorld(program: Command, cli: CliContext): void {
@@ -89,7 +89,7 @@ export function registerWorld(program: Command, cli: CliContext): void {
   world
     .command('market')
     .description("a market's state and its largest holders")
-    .argument('<address>', 'market account')
+    .argument('<address>', 'market account', parseAddress)
     .option('-n, --top <count>', 'holders to show', parseCount, 20)
     .action(async (address: string, options: { top: number }) => {
       const market = await loadWithHolders(cli, address);
@@ -119,7 +119,7 @@ export function registerWorld(program: Command, cli: CliContext): void {
   world
     .command('settle')
     .description('resolve as the operator and push every payout; reports whether each winner is paid in full')
-    .argument('<address>', 'market account')
+    .argument('<address>', 'market account', parseAddress)
     .option('--outcome <outcome>', 'YES, NO or both', parseOutcome, 'both')
     .option('--refused', 'list each wallet the program refuses to pay')
     .option('--create-cash-accounts', 'create the missing CASH account of each refused winner and pay again')

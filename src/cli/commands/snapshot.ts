@@ -1,7 +1,7 @@
 import type { Command } from 'commander';
 import { JupiterPerps } from '../../protocols/jupiter-perps/index.js';
 import { World } from '../../protocols/world/index.js';
-import type { CliContext } from '../context.js';
+import { type CliContext, parseAddress } from '../context.js';
 
 export function registerSnapshot(program: Command, cli: CliContext): void {
   const snapshot = program
@@ -21,7 +21,7 @@ export function registerSnapshot(program: Command, cli: CliContext): void {
   snapshot
     .command('world')
     .description('a World market with all of its holders')
-    .argument('<market>', 'market account')
+    .argument('<market>', 'market account', parseAddress)
     .requiredOption('-o, --out <file>', 'snapshot file to write, e.g. world.fsnap')
     .option('--no-holders', 'skip fetching holders (they need getProgramAccounts)')
     .action(async (market: string, options: { out: string; holders: boolean }) => {
