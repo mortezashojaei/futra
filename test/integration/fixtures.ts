@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync } from 'node:fs';
-import { Fork, readSnapshot, type Snapshot } from '../../src/index.js';
+import { existsSync, mkdirSync, renameSync } from 'node:fs';
+import { Fork, readSnapshot, type Snapshot, World } from '../../src/index.js';
 
 /**
  * Integration tests run against original mainnet programs. The first run forks mainnet and
@@ -22,7 +22,34 @@ export async function cachedSnapshot(cache: string, build: (fork: Fork) => Promi
     mkdirSync(CACHE_DIR, { recursive: true });
     const fork = new Fork();
     await build(fork);
-    await fork.save(cache);
+    // Test files run in parallel and may build the same cache: write it whole, then rename, so no
+    // file ever reads a half-written snapshot.
+    const partial = `${cache}.${process.pid}.partial`;
+    await fork.save(partial);
+    renameSync(partial, cache);
   }
   return readSnapshot(cache);
+}
+
+export const WORLD_CACHE = `${CACHE_DIR}/world.fsnap`;
+export const STANDALONE = 'test:standalone';
+export const GROUPED = 'test:grouped';
+
+/**
+ * The World cache, shared by every file that reads it: one standalone and one grouped live market
+ * whose holders include wallets, with all their holders.
+ */
+export function worldSnapshot(): Promise<Snapshot> {
+  return cachedSnapshot(WORLD_CACHE, async (fork) => {
+    for (const { market } of await World.listMarkets(fork, { limit: 25 })) {
+      if (fork.label(STANDALONE) && fork.label(GROUPED)) break;
+      const world = await World.load(fork, market);
+      const label = world.group ? GROUPED : STANDALONE;
+      if (fork.label(label)) continue;
+      await world.fetchHolders();
+      if (!world.holders('YES').some((h) => h.isWallet)) continue;
+      fork.setLabel(label, market.toBase58());
+    }
+    if (!fork.label(STANDALONE)) throw new Error('no live standalone World market with wallet holders found');
+  });
 }

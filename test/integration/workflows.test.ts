@@ -6,10 +6,10 @@ import { main } from '../../src/cli/main.js';
 import { McpServer } from '../../src/cli/mcp.js';
 import type { Io } from '../../src/cli/output.js';
 import { Fork, JupiterPerps, runBacktest, runScenario, type Snapshot, syntheticPath } from '../../src/index.js';
-import { cachedSnapshot, canPrepare } from './fixtures.js';
+import { cachedSnapshot, canPrepare, WORLD_CACHE, worldSnapshot } from './fixtures.js';
 
 const JLP = '.futra/jlp.fsnap';
-const WORLD = '.futra/world.fsnap';
+const WORLD = WORLD_CACHE;
 const example = (name: string) => JSON.parse(readFileSync(`examples/scenarios/${name}.json`, 'utf8')) as unknown;
 
 function capture(): Io & { out: string[]; err: string[] } {
@@ -324,6 +324,10 @@ describe('CLI errors', () => {
 });
 
 describe.skipIf(!canPrepare(WORLD, { needsGpa: true }))('scenarios on World', () => {
+  beforeAll(async () => {
+    await worldSnapshot();
+  });
+
   it('runs the settlement example against a market in the snapshot', async () => {
     const io = capture();
     expect(await main(['--snapshot', WORLD, 'run', 'examples/scenarios/world-settlement.json'], io)).toBe(0);

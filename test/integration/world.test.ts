@@ -2,11 +2,8 @@ import { getAssociatedTokenAddressSync, TOKEN_2022_PROGRAM_ID, unpackAccount } f
 import { type AccountInfo, Keypair, LAMPORTS_PER_SOL, type PublicKey } from '@solana/web3.js';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Fork, type Snapshot, World } from '../../src/index.js';
-import { cachedSnapshot, canPrepare } from './fixtures.js';
+import { canPrepare, GROUPED, STANDALONE, WORLD_CACHE, worldSnapshot } from './fixtures.js';
 
-const CACHE = '.futra/world.fsnap';
-const STANDALONE = 'test:standalone';
-const GROUPED = 'test:grouped';
 /** A CASH token account: Token-2022 with the extensions the CASH mint requires (the ATA program asks the token program). */
 const CASH_ACCOUNT_SIZE = 175;
 
@@ -19,26 +16,12 @@ function toAccountInfo(fork: Fork, address: PublicKey): AccountInfo<Buffer> {
   return { ...account, data: Buffer.from(account.data), lamports: Number(account.lamports), executable: false };
 }
 
-/** Pick one standalone and one grouped live market whose holders include wallets, with all their holders. */
-async function prepare(fork: Fork): Promise<void> {
-  for (const { market } of await World.listMarkets(fork, { limit: 25 })) {
-    if (fork.label(STANDALONE) && fork.label(GROUPED)) break;
-    const world = await World.load(fork, market);
-    const label = world.group ? GROUPED : STANDALONE;
-    if (fork.label(label)) continue;
-    await world.fetchHolders();
-    if (!world.holders('YES').some((h) => h.isWallet)) continue;
-    fork.setLabel(label, market.toBase58());
-  }
-  if (!fork.label(STANDALONE)) throw new Error('no live standalone World market with wallet holders found');
-}
-
-describe.skipIf(!canPrepare(CACHE, { needsGpa: true }))('World prediction markets (original program)', () => {
+describe.skipIf(!canPrepare(WORLD_CACHE, { needsGpa: true }))('World prediction markets (original program)', () => {
   let base: Snapshot;
   let fork: Fork;
 
   beforeAll(async () => {
-    base = await cachedSnapshot(CACHE, prepare);
+    base = await worldSnapshot();
   });
 
   beforeEach(() => {
