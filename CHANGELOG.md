@@ -22,6 +22,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
   closest to liquidation, either side, or soonest to be liquidated by borrow fees, first.
 - `futra perps recent` and `perps positions` show a `FEES LIQUIDATE IN` column, and their `--json`
   rows carry `liquidatableByFeesIn` (seconds, or null beyond 30 days).
+- `futra mcp`: a Model Context Protocol server on stdio. Its tools run the perps, world, `run` and
+  `schema` commands with `--json`, so agents can call them.
 
 ### Fixed
 

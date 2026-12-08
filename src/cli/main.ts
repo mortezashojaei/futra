@@ -8,6 +8,7 @@ import { registerRun } from './commands/run.js';
 import { registerSnapshot } from './commands/snapshot.js';
 import { registerWorld } from './commands/world.js';
 import { CliContext } from './context.js';
+import { McpServer } from './mcp.js';
 import { type Io, processIo } from './output.js';
 
 /** Build the `futra` command. `io` is injectable so the CLI can be tested in-process. */
@@ -32,6 +33,14 @@ export function createCli(io: Io = processIo()): { program: Command; cli: CliCon
   registerRun(program, cli);
   registerBacktest(program, cli);
   registerSnapshot(program, cli);
+  program
+    .command('mcp')
+    .description('serve the read-only commands as Model Context Protocol tools on stdio, for agents')
+    .action(async () => {
+      const { rpc, snapshot } = cli.options;
+      const globals = [...(rpc ? ['--rpc', rpc] : []), ...(snapshot ? ['--snapshot', snapshot] : [])];
+      await new McpServer(main, globals).serve();
+    });
   return { program, cli };
 }
 

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { main } from '../../src/cli/main.js';
+import { McpServer } from '../../src/cli/mcp.js';
 import type { Io } from '../../src/cli/output.js';
 import { Fork, JupiterPerps, runBacktest, runScenario, type Snapshot, syntheticPath } from '../../src/index.js';
 import { cachedSnapshot, canPrepare } from './fixtures.js';
@@ -103,6 +104,20 @@ describe.skipIf(!canPrepare(JLP))('scenarios and backtests on Jupiter Perps', ()
     const io = capture();
     expect(await main(['--snapshot', JLP, 'perps', 'markets'], io)).toBe(0);
     expect(io.out.join('\n')).toMatch(/SOL\s+[\d,.]+\s+perp market/);
+  });
+
+  it('MCP: a tool call returns the command’s JSON', async () => {
+    const mcp = new McpServer(main, ['--snapshot', JLP]);
+    const response = (await mcp.handle(
+      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'perps_markets', arguments: {} } }),
+    )) as { result: { content: { text: string }[]; isError?: boolean } };
+    expect(response.result.isError).toBeUndefined();
+    const { slot, markets } = JSON.parse(response.result.content[0]?.text ?? '') as {
+      slot: number;
+      markets: unknown[];
+    };
+    expect(slot).toBeGreaterThan(0);
+    expect(markets).toContainEqual(expect.objectContaining({ symbol: 'SOL', tradable: true }));
   });
 });
 

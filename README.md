@@ -157,6 +157,7 @@ futra snapshot world <address> -o world.fsnap
 futra --snapshot jlp.fsnap run examples/scenarios/squeeze-liquidation.json
 futra --snapshot jlp.fsnap backtest examples/strategies/sma-crossover.mjs --bars 336
 futra schema                                 # JSON Schema for scenario files
+futra mcp                                    # the commands above as MCP tools on stdio, for agents
 ```
 
 Global options:
@@ -169,6 +170,53 @@ Global options:
 | `--verbose` | Prints stack traces and program logs on errors. |
 
 Exit codes: `0` success, `1` failure (including a failing scenario), `2` usage error.
+
+### Agents (MCP)
+
+`futra mcp` serves the commands above as Model Context Protocol tools on stdio, so an agent can ask
+the programs directly. Each tool runs the CLI command with `--json` and returns its output; a
+non-zero exit becomes a tool error with the command's message. Global options (`--rpc`,
+`--snapshot`) apply to every call.
+
+```bash
+claude mcp add futra -- npx futra mcp                       # Claude Code
+claude mcp add futra -- npx futra --snapshot jlp.fsnap mcp  # offline, from a saved fork
+```
+
+Other clients take the same command: `{ "command": "npx", "args": ["futra", "mcp"] }`, with
+`FUTRA_RPC_URL` in `env` for the tools that need `getProgramAccounts`.
+
+| Tool | Command |
+|---|---|
+| `perps_markets` | `perps markets` |
+| `perps_recent` | `perps recent` (`transactions`, `sort`, `all`) |
+| `perps_position` | `perps position` (`address`, `after`) |
+| `perps_positions` | `perps positions` (`owner`, `sort`, `all`) |
+| `world_markets` | `world markets` (`limit`) |
+| `world_settle` | `world settle` (`market`, `outcome`, `refused`, `createCashAccounts`) |
+| `run_scenario` | `run` (`path`) |
+| `scenario_schema` | `schema` |
+
+A `perps_position` call with `{ "address": "4iEcCF3vxEfRTE1WhH2dUwt7mLBUPeDYCJbtS8eUqvWT", "after": "3d" }`
+returned, for a 250x BTC long:
+
+```json
+{
+  "slot": 478863360,
+  "market": "BTC",
+  "side": "long",
+  "sizeUsd": 124420.72225,
+  "collateralUsd": 497.674847,
+  "oraclePrice": 47151.22410054,
+  "liquidationPrice": 47119.5673949061,
+  "liquidatableByFeesIn": 169593,
+  "after": { "seconds": 259200, "liquidationPrice": 47151.22410054, "distance": 0 }
+}
+```
+
+Fees make it liquidatable in 169,593 seconds (2 days), so after 3 days the program liquidates it at
+today's oracle price. The response above omits some fields (`address`, `owner`, `open`,
+`entryPrice`, `distance`).
 
 ## Library
 
