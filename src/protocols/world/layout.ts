@@ -66,3 +66,35 @@ export function userSettingsAddress(user: PublicKey): PublicKey {
 export function hasDiscriminator(data: Uint8Array, discriminator: string): boolean {
   return Buffer.from(data.subarray(0, 8)).toString('hex') === discriminator;
 }
+
+/**
+ * World's market maker for event markets (JanusFI, program `JanusXpm…`), reverse-engineered from
+ * mainnet trades in December 2026 (docs/RESEARCH.md, section 7). Users reach it through DFlow, whose
+ * router authority signs the maker's trade instruction alongside the trader.
+ */
+export const MAKER = {
+  program: new PublicKey('JanusXpm3gsW3c9ErNoUgHppL8dGLvZKB7uekkJEYFP'),
+  /** DFlow's router authority: a required second signer of every trade (impersonated). */
+  routerAuthority: new PublicKey('8xeaWCsJYxRoudEZGJWURdfrtFhLYZz9b4iHJnW5tb3d'),
+  /** A CASH account of DFlow's that every trade passes. */
+  routerCash: new PublicKey('HWaTfEwD1wq6bwNxGxTRHSkP7gHcnbUujnya3299woKC'),
+  /** Per-market maker state (451 bytes): the maker's config, the market and its price oracle. */
+  state: { size: 451, config: 1, market: 65, oracle: 97 },
+  /**
+   * Per-market price oracle (owned by `orafZ4Bd…`, 112 bytes), written by the maker's quoter.
+   * The maker quotes around `fairPrice` (YES, in millionths of CASH) and refuses, or quotes 1.00,
+   * when `slot` and `timestamp` are stale.
+   */
+  oracle: { slot: 8, timestampNs: 16, fairPrice: 56 },
+  /** `[7, side (0 YES, 1 NO), direction (0 buy, 1 sell), u64 amount, 0]`: CASH in for a buy, tokens for a sell. */
+  tradeInstruction: 7,
+} as const;
+
+export function makerTradeData(side: 'YES' | 'NO', direction: 'buy' | 'sell', amount: bigint): Buffer {
+  const data = Buffer.alloc(12);
+  data[0] = MAKER.tradeInstruction;
+  data[1] = side === 'YES' ? 0 : 1;
+  data[2] = direction === 'buy' ? 0 : 1;
+  data.writeBigUInt64LE(amount, 3);
+  return data;
+}

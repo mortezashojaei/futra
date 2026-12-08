@@ -251,10 +251,57 @@ Corrections to the first notes: the u64 at market byte 192 is *not* a group flag
 member slots are not at a fixed stride in every group version (Futra matches the raw
 address).
 
-**Not yet reproduced:** buying through DFlow and JanusFI. Users get positions through the maker's
-CPI (`split` + transfer). Reproducing that route means forking JanusFI and DFlow state as well.
-Until then a scenario can start from real holders, as above.
+**Buying:** reproduced through World's market maker; see section 7.
 
 Also noted: some World transactions use Solana's **v1 transaction format**, which
 `@solana/web3.js` v1 cannot decode (`Transaction version (1) is not supported`). Scans used raw
 RPC.
+
+## 7. World's market maker: JanusFI (`JanusXpm3gsW3c9ErNoUgHppL8dGLvZKB7uekkJEYFP`)
+
+Mapped in December 2026 from mainnet transactions and by executing the program on a fork; JanusFI
+publishes no IDL.
+
+**Two programs.** Users buy through DFlow (`DF1ow4ts…`), which routes to one of JanusFI's makers.
+`2DNbzPoc…` quotes only short-lived crypto "Up" markets (1,507 of the 5,000 largest open markets,
+under 1% of their YES supply), with a per-market `PREDMKT` account (2,048 bytes, market at offset 48)
+whose quotes its updater key rewrites in batches (instruction 15). `JanusXpm…` quotes the event
+markets, including the largest. Futra runs `JanusXpm…`.
+
+**Accounts.** One maker state per market (451 bytes, discriminator byte `02`): the maker's config at
+offset 1, the market at 65, the price oracle at 97. Configs (`01…`, 400 bytes) own the maker's token
+accounts; the largest holds about 4.3M CASH and is shared by many markets, smaller ones hold under
+10k. The oracle is owned by `orafZ4Bd…` (112 bytes): slot at 8, a nanosecond timestamp at 16, and the
+fair price of YES in millionths at 56. Probing every field on a fork: the ask follows field 56 plus a
+spread (u16 at 72) and a size term (64); 24 to 48 barely move it.
+
+**Trade instruction (7), 19 accounts:**
+
+| # | Account | | # | Account |
+|---|---|---|---|---|
+| 0 | trader (signer) | | 10 | NO mint |
+| 1 | maker config | | 11 | trader's CASH |
+| 2 | maker state | | 12 | trader's YES or NO |
+| 3 | oracle | | 13 | DFlow's CASH account `HWaTfEwD…` |
+| 4 | market | | 14, 16 | Token-2022 |
+| 5–7 | config's YES, NO, CASH | | 15 | market (or group) vault |
+| 8 | CASH mint | | 17 | World `prediCt` |
+| 9 | YES mint | | 18 | DFlow's router authority `8xeaWCsJ…` (signer) |
+
+Data: `[7, side (0 YES, 1 NO), direction (0 buy, 1 sell), u64 amount, 0]`, the amount in CASH for a
+buy and in tokens for a sell. Without account 18 as a signer the program fails with
+`missing required signature`; with it, any wallet can trade as itself.
+
+**What a trade does.** Buying YES: the trader's CASH goes to the maker, the maker CPIs World's
+`split` for the tokens bought (paying the rest of each set from its own CASH), sends YES to the
+trader and keeps the NO; it also pays DFlow a fee. Selling YES CPIs `merge` and pays from the vault.
+Buying NO comes from the maker's NO inventory. Error codes seen (no names are published):
+
+| Code | When |
+|---|---|
+| 6201 | that side or direction is not offered on this market (e.g. buying YES back on Albon) |
+| 6300, 6303 | trading refused on a smaller config's markets |
+| 6306 | the maker's NO in the market would exceed 100,000 (Albon); partial fills come first |
+
+A stale oracle makes the maker quote 1.00, so Futra re-stamps it at the fork's clock before every
+trade, as the quoter does on mainnet.
