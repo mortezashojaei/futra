@@ -30,29 +30,27 @@ did not come from mainnet is logged.
   - See which wallets the program would refuse to pay.
 
 ```
-$ futra perps recent -t 100
-13 positions · last 100 pool transactions: 74 succeeded · slot 478837643
+$ futra perps recent -t 40
+10 positions · last 40 pool transactions: 37 succeeded, 3 not served by the RPC · slot 478998006
 
-  MARKET            SIZE   COLLATERAL       ENTRY      ORACLE   LIQUIDATES AT   DISTANCE   FEES LIQUIDATE IN   ADDRESS
-  LONG BTC    $61,796.07    $1,265.28   46,644.44   46,777.91       45,812.88     -2.06%           > 30 days   5NgaCB2z29Ex9XhcnQGvWaBTUboDVDQ7ZyzrDG42g9XB
-  LONG BTC    $28,710.24      $129.52   46,790.36   46,777.91       46,703.67     -0.16%            4.7 days   Gbv4HxDjCiEBVpEQmtmtrjjjkjsUPvVhAHMhdZyJJNK8
-  SHORT SOL   $20,347.32      $285.73     59.3818     59.3740         60.0589     +1.15%           > 30 days   HXHqrYVR8bi6gUUS3h8WJD258xppHzGaKxZxpSi671nf
-  SHORT BTC   $15,107.75      $780.73   46,980.08   46,777.91       49,281.83     +5.35%           > 30 days   AVsr35wxmAvmBNrPawa4wHdTMWH1ByzTZFa7RwW7z4tF
-  SHORT SOL   $14,431.76      $227.03     59.3650     59.3740         60.1386     +1.29%           > 30 days   Dh9UaJwZfYNx8cZyeuwaftYiNwf29XL3bTTprnpuwxMm
-  LONG SOL    $12,447.81      $316.98     59.2826     59.3740         57.9317     -2.43%           > 30 days   EZp4MbN7FDbhVuRGAmuwcGBr1SD9MKfwLDmPujnALrtR
-  LONG SOL     $4,494.80       $41.86     59.3655     59.3740         58.9717     -0.68%             20 days   B85rM868U5GtQGmE2kAmVBB9XdCgxUVDQvdVAZ6uYD8a
-  SHORT BTC    $2,388.95       $33.36   46,666.57   46,777.91       47,194.75     +0.89%           > 30 days   GxWzwUxP5UEu2de7ogC9NVNeg5Z862rXFmQk4B85VVP9
-  LONG BTC     $1,485.76      $148.58   46,647.35   46,777.91       42,106.97     -9.99%           > 30 days   4kk34wwWqHAEc9vsWxfE7MqTBwZPmjCPRMfRGHZmFNc8
-  LONG BTC       $529.41       $10.60   46,786.09   46,777.91       45,972.77     -1.72%           > 30 days   EJg17HyujmeUYRYwTfqbAxjjfzmrhG7wos6Et9csptkj
-  LONG BTC       $381.66       $17.93   46,891.91   46,777.91       44,813.60     -4.20%           > 30 days   9EizKM3GPZSWmjaUCwM8n9gWs2tbZaS9ecRnDzzihXBK
-  LONG SOL       $245.33        $9.82     59.3714     59.3740         57.1525     -3.74%           > 30 days   CPVE5w63ZxD81wiZ31h1t6BhHa3CC64QHuqyDHZn2dv1
-  LONG SOL        $62.70       $31.28     59.1902     59.3740         29.8174    -49.78%           > 30 days   8ZdGUUCw1GsQZcuosQW4AibpM2WiJb9QEs3QfMiuhUN1
+  MARKET            SIZE   COLLATERAL       ENTRY      ORACLE   LIQUIDATES AT   DISTANCE   FEES LIQUIDATE IN   PNL IF CLOSED   ADDRESS
+  LONG SOL    $45,000.00      $511.78     59.2284     59.9665         58.7111     -2.09%           > 30 days        +$529.27   BjFJGrgGtGrqX1DRb9edSNE6dYgtQskgJYynbPhEcszS
+  SHORT SOL   $12,652.99       $86.24     60.3563     59.9665         60.6070     +1.07%           > 30 days         +$72.84   AjbJqCBR2K9HKu3yiuYFxVNJBWiw7Zo7F24Cqs46xbBo
+  LONG SOL    $10,484.84      $419.53     60.0195     59.9665         57.7778     -3.65%           > 30 days         -$16.60   5BUDxs92rPGw8KCTLDQhkDDH1PDYvQvXgJw3KeogiXRS
+  LONG BTC     $6,130.16      $136.36   47,721.33   47,695.99       46,787.72     -1.90%           > 30 days          -$7.55   GXeHgJPFgxfAWLWFwVctfwVwZ2UnAf4ahBk7WmF9NuEs
+  SHORT SOL    $4,679.62       $56.45     60.3232     59.9665         60.8888     +1.54%           > 30 days         +$24.39   A8PLxbx9LrW73nX32EEm7A2CAJkHggiFTDqd5ZrFbTDq
+  SHORT BTC    $1,157.92       $23.19   47,701.76   47,695.99       48,528.58     +1.75%           > 30 days          -$0.67   GDMuH3pYBCidFoChRmbsL2QUqtqC5nLqszCvzqzWMnJC
+  SHORT SOL      $965.08        $9.32     59.9566     59.9665         60.3764     +0.68%           > 30 days          -$0.83   8ewrL86cMnGSvDJ4Yzrbbi4StrUzY21KVJAFSBaJPHEh
+  LONG SOL       $671.60        $7.61     60.0253     59.9665         59.5053     -0.77%           22.7 days          -$1.13   CnfQGKoD7E8M32CYMkwX5N3jxAjHhD4GqD8gTN8r6ApT
+  LONG SOL       $481.99        $9.65     59.9980     59.9665         58.9563     -1.68%           > 30 days          -$0.59   3gS8RxKuiic4J9WqSxPJe4EwjAGMRXFWyoGccJoKHR9j
+  LONG BTC       $313.67        $6.28   47,299.49   47,695.99       46,479.14     -2.55%           > 30 days          +$2.41   FNX23aR4y8PspNy3tsjrNnUdf7U1Nw3xo9yReVadYRDE
 
-$ futra perps position Gbv4HxDjCiEBVpEQmtmtrjjjkjsUPvVhAHMhdZyJJNK8
-LONG BTC  $28,710.24 notional · $129.52 collateral · 221.7x
-entry 46,790.36 · oracle 46,825.31
-the program liquidates at 46,705.27 (-0.26% from the oracle)
-at today’s prices, borrow fees make it liquidatable in 7.8 days
+$ futra perps position BjFJGrgGtGrqX1DRb9edSNE6dYgtQskgJYynbPhEcszS
+LONG SOL  $45,000.00 notional · $511.78 collateral · 87.9x
+entry 59.2284 · oracle 59.9973
+the program liquidates at 58.7119 (-2.14% from the oracle)
+at today’s prices, borrow fees do not make it liquidatable within 30 days
+closing it now pays 17.7410 SOL ($1,064.41, +$552.64 against the collateral) after the program’s fees
 ```
 
 `perps recent` finds open positions in the pool's latest transactions, so it always has live ones to
@@ -62,8 +60,8 @@ first; `--sort distance` puts the positions closest to liquidation (either side)
 
 Borrow fees keep moving the liquidation price while a position stays open. `FEES LIQUIDATE IN` is
 how long fees alone take to make the program accept liquidation if prices stay where they are. It
-depends on the price: for the 221.7x BTC long it reads 4.7, 7.8 and 5.4 days in the three runs shown
-here, because BTC moved between them. `--after` gives the program's liquidation price after that
+depends on the price: for the 221.7x BTC long below it read 4.7, 7.8 and 5.4 days in three runs,
+because BTC moved between them. `--after` gives the program's liquidation price after that
 much fee accrual:
 
 ```
@@ -77,8 +75,10 @@ after 3 days of borrow fees, the program liquidates at 46,749.49 (-0.09% from to
 
 The last line of `perps position` comes from closing the whole position inside a sandbox, with the
 owner's signature impersonated and a keeper filling the request at the oracle price: what the
-program would pay the owner now, after its fees. The fork is unchanged afterwards. The same
-position later, after its owner added to it (`closeNow` in `--json`):
+program would pay the owner now, after its fees. The fork is unchanged afterwards. `PNL IF CLOSED`
+in `perps recent` and `perps positions` is that payout in USD less the collateral (`closeNow` in
+`--json`; "refused" if the program refuses the close). The BTC long above later, after its owner
+added to it:
 
 ```
 $ futra perps position Gbv4HxDjCiEBVpEQmtmtrjjjkjsUPvVhAHMhdZyJJNK8

@@ -46,11 +46,11 @@ export function registerPerps(program: Command, cli: CliContext): void {
         throw new FutraError(`${address} is a wallet, not a position; run: futra perps positions ${address}`);
       }
       const position = await jup.fetchPosition(address);
+      await jup.fetchOwnerAccounts([address]);
       const row = analyse(jup, position);
       const outlook = position.open && options.after !== undefined ? afterFees(jup, position, options.after) : {};
-      const close = position.open ? await closeNow(jup, position) : {};
-      cli.output({ slot: jup.fork.forkSlot, ...row, ...outlook, ...close }, () => {
-        cli.print(describe(cli, row, outlook, close));
+      cli.output({ slot: jup.fork.forkSlot, ...row, ...outlook }, () => {
+        cli.print(describe(cli, row, outlook));
       });
     });
 
@@ -68,6 +68,7 @@ export function registerPerps(program: Command, cli: CliContext): void {
     .action(async (owner: string, options: { all?: boolean; sort: SortKey }) => {
       const jup = await JupiterPerps.load(await cli.fork());
       const positions = (await jup.fetchPositions(owner)).filter((p) => options.all || p.open);
+      await jup.fetchOwnerAccounts(positions.map((p) => p.address));
       const rows = sortRows(
         positions.map((p) => analyse(jup, p)),
         options.sort,
@@ -97,8 +98,10 @@ export function registerPerps(program: Command, cli: CliContext): void {
       const { transactions } = options;
       const jup = await JupiterPerps.load(await cli.fork());
       const recent = await jup.fetchRecentPositions({ transactions });
+      const positions = recent.positions.filter((p) => options.all || p.open);
+      await jup.fetchOwnerAccounts(positions.map((p) => p.address));
       const rows = sortRows(
-        recent.positions.filter((p) => options.all || p.open).map((p) => analyse(jup, p)),
+        positions.map((p) => analyse(jup, p)),
         options.sort,
       );
       const { read, unread } = recent;
@@ -147,7 +150,7 @@ function parseSort(value: string): SortKey {
   return value as SortKey;
 }
 
-function positionTable(rows: PositionRow[]): string {
+export function positionTable(rows: PositionRow[]): string {
   return table(rows, [
     { header: 'MARKET', value: (r) => `${r.side.toUpperCase()} ${r.market}` },
     { header: 'SIZE', value: (r) => formatUsd(r.sizeUsd), align: 'right' },
@@ -176,11 +179,21 @@ function positionTable(rows: PositionRow[]): string {
               : formatSeconds(r.liquidatableByFeesIn),
       align: 'right',
     },
+    {
+      header: 'PNL IF CLOSED',
+      value: (r) =>
+        r.closeNow === null
+          ? '—'
+          : 'error' in r.closeNow
+            ? 'refused'
+            : formatSignedUsd(r.closeNow.receivedUsd - r.collateralUsd),
+      align: 'right',
+    },
     { header: 'ADDRESS', value: (r) => r.address },
   ]);
 }
 
-interface PositionRow {
+export interface PositionRow {
   address: string;
   owner: string;
   market: string;
@@ -198,6 +211,11 @@ interface PositionRow {
    * closed or not within MAX_FEE_HORIZON.
    */
   liquidatableByFeesIn: number | null;
+  /**
+   * What closing the entire position now pays the owner, or the program's error if it refuses; null
+   * if closed.
+   */
+  closeNow: CloseQuote | { error: string } | null;
 }
 
 function analyse(jup: JupiterPerps, p: Position): PositionRow {
@@ -216,6 +234,7 @@ function analyse(jup: JupiterPerps, p: Position): PositionRow {
     liquidationPrice,
     distance: liquidationPrice === null ? null : liquidationPrice / oraclePrice - 1,
     liquidatableByFeesIn: p.open ? jup.secondsToLiquidation(p.address) : null,
+    closeNow: p.open ? closeNow(jup, p) : null,
   };
 }
 
@@ -241,16 +260,12 @@ function afterFees(jup: JupiterPerps, p: Position, seconds: number): AfterFees {
 }
 
 /** What closing the entire position now pays, or why the program refuses to close it. */
-interface CloseNow {
-  closeNow?: CloseQuote | { error: string };
-}
-
-async function closeNow(jup: JupiterPerps, p: Position): Promise<CloseNow> {
+function closeNow(jup: JupiterPerps, p: Position): CloseQuote | { error: string } {
   try {
-    return { closeNow: await jup.fetchCloseQuote(p.address) };
+    return jup.closeQuote(p.address);
   } catch (error) {
     if (!(error instanceof TransactionFailedError)) throw error;
-    return { closeNow: { error: error.result.error.name ?? error.result.error.message } };
+    return { error: error.result.error.name ?? error.result.error.message };
   }
 }
 
@@ -264,7 +279,7 @@ function formatSeconds(seconds: number): string {
   return `${Number(value.toFixed(1))} ${unit}`;
 }
 
-function describe(cli: CliContext, r: PositionRow, { after }: AfterFees = {}, { closeNow }: CloseNow = {}): string {
+function describe(cli: CliContext, r: PositionRow, { after }: AfterFees = {}): string {
   if (!r.open) return `${r.address} is closed`;
   const lines = [
     `${cli.style('bold', `${r.side.toUpperCase()} ${r.market}`)}  ${formatUsd(r.sizeUsd)} notional · ${formatUsd(r.collateralUsd)} collateral · ${(r.sizeUsd / r.collateralUsd).toFixed(1)}x`,
@@ -290,6 +305,7 @@ function describe(cli: CliContext, r: PositionRow, { after }: AfterFees = {}, { 
         : `after ${formatSeconds(after.seconds)} of borrow fees, the program liquidates at ${formatPrice(after.liquidationPrice)} (${formatPercent(after.distance ?? 0)} from today’s oracle)`,
     );
   }
+  const { closeNow } = r;
   if (closeNow) {
     lines.push(
       'error' in closeNow

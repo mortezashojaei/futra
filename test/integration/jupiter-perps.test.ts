@@ -174,6 +174,7 @@ describe.skipIf(!canPrepare(CACHE))('Jupiter Perps (original program)', () => {
     expect(perps.position(position).open).toBe(true);
     expect(quote.receivedToken).toBe('SOL');
     expect(quote.receivedUsd).toBeCloseTo(quote.received * perps.price('SOL'), 6);
+    expect(perps.closeQuote(position)).toEqual(quote);
     expect(perps.closePosition(bob, position).received).toBeCloseTo(quote.received, 9);
   });
 

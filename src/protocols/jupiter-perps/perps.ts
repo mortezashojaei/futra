@@ -403,12 +403,34 @@ export class JupiterPerps {
    * Fees and price impact are the program's; the fill is at the current oracle price.
    */
   async fetchCloseQuote(position: AddressLike): Promise<CloseQuote> {
+    await this.fetchOwnerAccounts([position]);
+    return this.closeQuote(position);
+  }
+
+  /**
+   * Copies, in batched calls, the owner wallet and collateral token account of each open position,
+   * which `closeQuote` uses.
+   */
+  async fetchOwnerAccounts(positions: readonly AddressLike[]): Promise<void> {
+    const accounts = positions.flatMap((position) => {
+      const state = this.position(position);
+      if (!state.open) return [];
+      const { mint } = this.custody(state.collateralToken);
+      return [state.owner, getAssociatedTokenAddressSync(mint, state.owner)];
+    });
+    await this.fork.fetch(accounts);
+  }
+
+  /**
+   * `fetchCloseQuote` on the accounts already in the fork: call `fetchOwnerAccounts` first to use
+   * the owner's mainnet wallet and token account.
+   */
+  closeQuote(position: AddressLike): CloseQuote {
     const address = toPublicKey(position);
     const state = this.position(address);
     if (!state.open) throw new FutraError(`position ${address.toBase58()} is not open`);
     const { mint, symbol } = this.custody(state.collateralToken);
     const ata = getAssociatedTokenAddressSync(mint, state.owner);
-    await this.fork.fetch([state.owner, ata]);
     return this.fork.sandbox(() => {
       // Lamports for the request account's rent, and the receiving token account if it is missing,
       // so neither cost is counted against the payout.
