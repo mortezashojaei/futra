@@ -75,6 +75,23 @@ describe.skipIf(!canPrepare(JLP))('scenarios and backtests on Jupiter Perps', ()
     expect((await run()).events).toEqual(a.events);
   });
 
+  it('measures a backtest against holding the starting balances', async () => {
+    const perps = await JupiterPerps.load(Fork.fromSnapshot(base));
+    const start = perps.price('SOL');
+    const bars = syntheticPath({ start, bars: 24, volatility: 0.02, seed: 3 });
+    const last = (bars.at(-1) as { close: number }).close;
+    const idle = await runBacktest({
+      perps,
+      market: 'SOL',
+      bars,
+      strategy: () => {},
+      initial: { USDC: 1000, SOL: 10 },
+    });
+    expect(idle.holdValueUsd).toBeCloseTo(1000 + 10 * last, 6);
+    expect(idle.endValueUsd).toBeCloseTo(idle.holdValueUsd, 6);
+    expect(idle.startValueUsd).toBeCloseTo(1000 + 10 * (bars[0] as { close: number }).close, 6);
+  });
+
   it('CLI: runs a scenario from a snapshot and prints JSON', async () => {
     const io = capture();
     const code = await main(['--snapshot', JLP, '--json', 'run', 'examples/scenarios/borrow-fees-over-time.json'], io);

@@ -61,6 +61,8 @@ export interface BacktestResult {
   /** Wallet value at the first and last bar's oracle prices (exact balances, excluding the rent float). */
   startValueUsd: number;
   endValueUsd: number;
+  /** The starting balances, untouched, at the last bar's oracle prices: the do-nothing baseline. */
+  holdValueUsd: number;
   /** ESTIMATE per bar: wallet + collateral + linear unrealised PnL, fees excluded. */
   equityEstimateUsd: number[];
   maxDrawdownEstimate: number;
@@ -87,12 +89,13 @@ export async function runBacktest(options: BacktestOptions): Promise<BacktestRes
   // trader's lamports, so lamports count, measured against the rent float the trader starts with.
   const lamports = () => perps.fork.getAccount(trader.publicKey)?.lamports ?? 0n;
   const rentFloat = lamports();
-  const walletUsd = () => {
-    let value = (Number(lamports() - rentFloat) / 1e9) * perps.price('SOL');
-    for (const c of perps.custodies())
-      value += perps.balance(trader, c.symbol) * (c.isStable ? 1 : perps.price(c.symbol));
+  const valueUsd = (balance: (symbol: string) => number, extraLamports: bigint) => {
+    let value = (Number(extraLamports) / 1e9) * perps.price('SOL');
+    for (const c of perps.custodies()) value += balance(c.symbol) * (c.isStable ? 1 : perps.price(c.symbol));
     return value;
   };
+  const walletUsd = () => valueUsd((symbol) => perps.balance(trader, symbol), lamports() - rentFloat);
+  const initialBalances = new Map(perps.custodies().map((c) => [c.symbol, perps.balance(trader, c.symbol)]));
   const current = (): Position | null => {
     if (!address) return null;
     const p = perps.position(address);
@@ -182,6 +185,7 @@ export async function runBacktest(options: BacktestOptions): Promise<BacktestRes
     realisedPnlUsd: events.reduce((sum, e) => sum + (e.receivedUsd ?? 0) - (e.costUsd ?? 0), 0),
     startValueUsd,
     endValueUsd: walletUsd(),
+    holdValueUsd: valueUsd((symbol) => initialBalances.get(symbol) ?? 0, 0n),
     equityEstimateUsd: equity,
     maxDrawdownEstimate: maxDrawdown(equity),
     notes: [

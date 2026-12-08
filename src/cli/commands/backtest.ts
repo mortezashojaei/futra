@@ -66,8 +66,12 @@ export function registerBacktest(program: Command, cli: CliContext): void {
         cli.print(
           `\nrealised PnL ${cli.style(pnl >= 0 ? 'green' : 'red', formatUsd(pnl))} · max drawdown (estimate) ${formatPercent(-result.maxDrawdownEstimate)}`,
         );
+        const vsHold = result.endValueUsd - result.holdValueUsd;
         cli.print(
-          `wallet ${formatUsd(result.startValueUsd)} → ${formatUsd(result.endValueUsd)} (includes price moves of idle balances)`,
+          `wallet ${formatUsd(result.startValueUsd)} → ${formatUsd(result.endValueUsd)}; holding the starting balances: ${formatUsd(result.holdValueUsd)}`,
+        );
+        cli.print(
+          `strategy vs holding ${cli.style(vsHold >= 0 ? 'green' : 'red', `${vsHold >= 0 ? '+' : ''}${formatUsd(vsHold)}`)}`,
         );
         for (const note of result.notes) cli.print(cli.style('dim', `note: ${note}`));
       });
