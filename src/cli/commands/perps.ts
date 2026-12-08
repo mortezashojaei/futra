@@ -39,7 +39,12 @@ export function registerPerps(program: Command, cli: CliContext): void {
       'also price liquidation after this much borrow-fee accrual, up to 30d (e.g. "7d", "12h")',
       parseAfter,
     )
-    .action(async (address: string, options: { after?: number }) => {
+    .option(
+      '--price <token=price>',
+      'price everything at this oracle price instead of mainnet\'s, e.g. "SOL=55" or "SOL=-5%" (repeatable)',
+      collectPrice,
+    )
+    .action(async (address: string, options: { after?: number; price?: PriceSpec[] }) => {
       const jup = await JupiterPerps.load(await cli.fork());
       await jup.fork.fetch([address]);
       if (jup.fork.getAccount(address)?.owner.equals(SystemProgram.programId)) {
@@ -47,10 +52,13 @@ export function registerPerps(program: Command, cli: CliContext): void {
       }
       const position = await jup.fetchPosition(address);
       await jup.fetchOwnerAccounts([address]);
-      const row = analyse(jup, position);
-      const outlook = position.open && options.after !== undefined ? afterFees(jup, position, options.after) : {};
-      cli.output({ slot: jup.fork.forkSlot, ...row, ...outlook }, () => {
-        cli.print(describe(cli, row, outlook));
+      const prices = resolvePrices(jup, options.price ?? []);
+      const row = analyse(jup, position, prices);
+      const outlook =
+        position.open && options.after !== undefined ? afterFees(jup, position, options.after, row.oraclePrice) : {};
+      cli.output({ slot: jup.fork.forkSlot, ...pricesField(prices), ...row, ...outlook }, () => {
+        if (prices.length > 0 && row.open) cli.print(describePrices(prices));
+        cli.print(describe(cli, row, outlook, prices.length > 0));
       });
     });
 
@@ -65,19 +73,26 @@ export function registerPerps(program: Command, cli: CliContext): void {
       parseSort,
       'size',
     )
-    .action(async (owner: string, options: { all?: boolean; sort: SortKey }) => {
+    .option(
+      '--price <token=price>',
+      'price everything at this oracle price instead of mainnet\'s, e.g. "SOL=55" or "SOL=-5%" (repeatable)',
+      collectPrice,
+    )
+    .action(async (owner: string, options: { all?: boolean; sort: SortKey; price?: PriceSpec[] }) => {
       const jup = await JupiterPerps.load(await cli.fork());
       const positions = (await jup.fetchPositions(owner)).filter((p) => options.all || p.open);
       await jup.fetchOwnerAccounts(positions.map((p) => p.address));
+      const prices = resolvePrices(jup, options.price ?? []);
       const rows = sortRows(
-        positions.map((p) => analyse(jup, p)),
+        positions.map((p) => analyse(jup, p, prices)),
         options.sort,
       );
-      cli.output({ slot: jup.fork.forkSlot, owner, positions: rows }, () => {
+      cli.output({ slot: jup.fork.forkSlot, owner, ...pricesField(prices), positions: rows }, () => {
         if (rows.length === 0) {
           cli.print(`no ${options.all ? '' : 'open '}positions for ${owner}`);
           return;
         }
+        if (prices.length > 0) cli.print(describePrices(prices));
         cli.print(`${rows.length} position${rows.length === 1 ? '' : 's'} · slot ${jup.fork.forkSlot}\n`);
         cli.print(positionTable(rows));
       });
@@ -94,26 +109,38 @@ export function registerPerps(program: Command, cli: CliContext): void {
       parseSort,
       'size',
     )
-    .action(async (options: { transactions: number; all?: boolean; sort: SortKey }) => {
+    .option(
+      '--price <token=price>',
+      'price everything at this oracle price instead of mainnet\'s, e.g. "SOL=55" or "SOL=-5%" (repeatable)',
+      collectPrice,
+    )
+    .action(async (options: { transactions: number; all?: boolean; sort: SortKey; price?: PriceSpec[] }) => {
       const { transactions } = options;
       const jup = await JupiterPerps.load(await cli.fork());
       const recent = await jup.fetchRecentPositions({ transactions });
       const positions = recent.positions.filter((p) => options.all || p.open);
       await jup.fetchOwnerAccounts(positions.map((p) => p.address));
+      const prices = resolvePrices(jup, options.price ?? []);
       const rows = sortRows(
-        positions.map((p) => analyse(jup, p)),
+        positions.map((p) => analyse(jup, p, prices)),
         options.sort,
       );
       const { read, unread } = recent;
-      cli.output({ slot: jup.fork.forkSlot, transactions, read, unread, positions: rows }, () => {
-        const scanned = `last ${transactions} pool transactions: ${read + unread} succeeded${unread ? `, ${unread} not served by the RPC` : ''}`;
-        if (rows.length === 0) {
-          cli.print(`no ${options.all ? '' : 'open '}positions · ${scanned}`);
-          return;
-        }
-        cli.print(`${rows.length} position${rows.length === 1 ? '' : 's'} · ${scanned} · slot ${jup.fork.forkSlot}\n`);
-        cli.print(positionTable(rows));
-      });
+      cli.output(
+        { slot: jup.fork.forkSlot, transactions, read, unread, ...pricesField(prices), positions: rows },
+        () => {
+          const scanned = `last ${transactions} pool transactions: ${read + unread} succeeded${unread ? `, ${unread} not served by the RPC` : ''}`;
+          if (rows.length === 0) {
+            cli.print(`no ${options.all ? '' : 'open '}positions · ${scanned}`);
+            return;
+          }
+          if (prices.length > 0) cli.print(describePrices(prices));
+          cli.print(
+            `${rows.length} position${rows.length === 1 ? '' : 's'} · ${scanned} · slot ${jup.fork.forkSlot}\n`,
+          );
+          cli.print(positionTable(rows));
+        },
+      );
     });
 }
 
@@ -218,38 +245,44 @@ export interface PositionRow {
   closeNow: CloseQuote | { error: string } | null;
 }
 
-function analyse(jup: JupiterPerps, p: Position): PositionRow {
-  const oraclePrice = jup.price(p.market);
+/**
+ * The row for a position. The liquidation price is the program's at mainnet prices; everything else
+ * (oracle, distance, fee time, close payout) is at `prices` when given, in a sandbox.
+ */
+function analyse(jup: JupiterPerps, p: Position, prices: readonly SetPrice[] = []): PositionRow {
   const liquidationPrice = p.open ? jup.liquidationPrice(p.address) : null;
-  return {
-    address: p.address.toBase58(),
-    owner: p.owner.toBase58(),
-    market: p.market,
-    side: p.side,
-    open: p.open,
-    sizeUsd: p.sizeUsd,
-    collateralUsd: p.collateralUsd,
-    entryPrice: p.entryPrice,
-    oraclePrice,
-    liquidationPrice,
-    distance: liquidationPrice === null ? null : liquidationPrice / oraclePrice - 1,
-    liquidatableByFeesIn: p.open ? jup.secondsToLiquidation(p.address) : null,
-    closeNow: p.open ? closeNow(jup, p) : null,
-  };
+  return jup.fork.sandbox(() => {
+    applyPrices(jup, prices);
+    const oraclePrice = jup.price(p.market);
+    return {
+      address: p.address.toBase58(),
+      owner: p.owner.toBase58(),
+      market: p.market,
+      side: p.side,
+      open: p.open,
+      sizeUsd: p.sizeUsd,
+      collateralUsd: p.collateralUsd,
+      entryPrice: p.entryPrice,
+      oraclePrice,
+      liquidationPrice,
+      distance: liquidationPrice === null ? null : liquidationPrice / oraclePrice - 1,
+      liquidatableByFeesIn: p.open ? jup.secondsToLiquidation(p.address) : null,
+      closeNow: p.open ? closeNow(jup, p) : null,
+    };
+  });
 }
 
-/** The liquidation price after `seconds` of borrow fees, at today's prices. */
+/** The liquidation price after `seconds` of borrow fees, at mainnet prices; distance from `oraclePrice`. */
 interface AfterFees {
   after?: { seconds: number; liquidationPrice: number | null; distance: number | null };
 }
 
-function afterFees(jup: JupiterPerps, p: Position, seconds: number): AfterFees {
+function afterFees(jup: JupiterPerps, p: Position, seconds: number, oraclePrice: number): AfterFees {
   const liquidationPrice = jup.fork.sandbox(() => {
     jup.advance(seconds);
     jup.refreshOracles();
     return jup.liquidationPrice(p.address);
   });
-  const oraclePrice = jup.price(p.market);
   return {
     after: {
       seconds,
@@ -279,7 +312,8 @@ function formatSeconds(seconds: number): string {
   return `${Number(value.toFixed(1))} ${unit}`;
 }
 
-function describe(cli: CliContext, r: PositionRow, { after }: AfterFees = {}): string {
+function describe(cli: CliContext, r: PositionRow, { after }: AfterFees = {}, pricesSet = false): string {
+  const today = pricesSet ? 'these' : 'today’s';
   if (!r.open) return `${r.address} is closed`;
   const lines = [
     `${cli.style('bold', `${r.side.toUpperCase()} ${r.market}`)}  ${formatUsd(r.sizeUsd)} notional · ${formatUsd(r.collateralUsd)} collateral · ${(r.sizeUsd / r.collateralUsd).toFixed(1)}x`,
@@ -293,24 +327,24 @@ function describe(cli: CliContext, r: PositionRow, { after }: AfterFees = {}): s
   const feesIn = r.liquidatableByFeesIn;
   lines.push(
     feesIn === null
-      ? `at today’s prices, borrow fees do not make it liquidatable within ${formatSeconds(MAX_FEE_HORIZON)}`
+      ? `at ${today} prices, borrow fees do not make it liquidatable within ${formatSeconds(MAX_FEE_HORIZON)}`
       : feesIn === 0
-        ? 'the program would liquidate it at today’s prices'
-        : `at today’s prices, borrow fees make it liquidatable in ${formatSeconds(feesIn)}`,
+        ? `the program would liquidate it at ${today} prices`
+        : `at ${today} prices, borrow fees make it liquidatable in ${formatSeconds(feesIn)}`,
   );
   if (after) {
     lines.push(
       after.liquidationPrice === null
         ? `after ${formatSeconds(after.seconds)} of borrow fees, no price liquidates it`
-        : `after ${formatSeconds(after.seconds)} of borrow fees, the program liquidates at ${formatPrice(after.liquidationPrice)} (${formatPercent(after.distance ?? 0)} from today’s oracle)`,
+        : `after ${formatSeconds(after.seconds)} of borrow fees, the program liquidates at ${formatPrice(after.liquidationPrice)} (${formatPercent(after.distance ?? 0)} from ${pricesSet ? 'the set' : 'today’s'} oracle)`,
     );
   }
   const { closeNow } = r;
   if (closeNow) {
     lines.push(
       'error' in closeNow
-        ? `the program refuses to close it now (${closeNow.error})`
-        : `closing it now pays ${formatPrice(closeNow.received)} ${closeNow.receivedToken} (${formatUsd(closeNow.receivedUsd)}, ${formatSignedUsd(closeNow.receivedUsd - r.collateralUsd)} against the collateral) after the program’s fees`,
+        ? `the program refuses to close it ${pricesSet ? 'at these prices' : 'now'} (${closeNow.error})`
+        : `closing it ${pricesSet ? 'at these prices' : 'now'} pays ${formatPrice(closeNow.received)} ${closeNow.receivedToken} (${formatUsd(closeNow.receivedUsd)}, ${formatSignedUsd(closeNow.receivedUsd - r.collateralUsd)} against the collateral) after the program’s fees`,
     );
   }
   return lines.join('\n');
@@ -340,4 +374,55 @@ function parseTransactions(value: string): number {
   if (!Number.isInteger(n) || n < 1 || n > 1000)
     throw new InvalidArgumentError(`expected a whole number from 1 to 1000, got "${value}"`);
   return n;
+}
+
+/** A `--price` argument: an absolute oracle price, or a move from mainnet's as a fraction. */
+export interface PriceSpec {
+  symbol: string;
+  value: number;
+  relative: boolean;
+}
+
+/** An oracle price set with `--price`, next to mainnet's. */
+export interface SetPrice {
+  symbol: string;
+  mainnet: number;
+  price: number;
+}
+
+/** Commander collector for `--price TOKEN=PRICE` or `--price TOKEN=+/-N%`. */
+export function collectPrice(value: string, previous: PriceSpec[] = []): PriceSpec[] {
+  const match = /^([A-Za-z0-9]+)=([+-]?\d+(?:\.\d+)?)(%?)$/.exec(value);
+  const fail = () =>
+    new InvalidArgumentError(`expected TOKEN=PRICE or TOKEN=±PERCENT%, e.g. "SOL=55" or "SOL=-5%", got "${value}"`);
+  if (!match) throw fail();
+  const [, token, number, percent] = match as unknown as [string, string, string, string];
+  const relative = percent === '%';
+  const n = Number(number);
+  if (relative ? n <= -100 : n <= 0) throw fail();
+  const symbol = token.toUpperCase();
+  return [...previous.filter((p) => p.symbol !== symbol), { symbol, value: relative ? n / 100 : n, relative }];
+}
+
+function resolvePrices(jup: JupiterPerps, specs: readonly PriceSpec[]): SetPrice[] {
+  return specs.map(({ symbol, value, relative }) => {
+    const mainnet = jup.price(jup.custody(symbol).symbol);
+    return { symbol: jup.custody(symbol).symbol, mainnet, price: relative ? mainnet * (1 + value) : value };
+  });
+}
+
+function applyPrices(jup: JupiterPerps, prices: readonly SetPrice[]): void {
+  for (const { symbol, price } of prices) jup.setPrice(symbol, price);
+}
+
+function pricesField(prices: readonly SetPrice[]): { prices?: SetPrice[] } {
+  return prices.length > 0 ? { prices: [...prices] } : {};
+}
+
+function describePrices(prices: readonly SetPrice[]): string {
+  const set = prices.map(
+    (p) =>
+      `${p.symbol} ${formatPrice(p.price)} (mainnet ${formatPrice(p.mainnet)}, ${formatPercent(p.price / p.mainnet - 1)})`,
+  );
+  return `at ${set.join(', ')}; liquidation prices are at mainnet prices\n`;
 }

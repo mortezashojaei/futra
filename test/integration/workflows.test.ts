@@ -137,6 +137,37 @@ describe.skipIf(!canPrepare(JLP))('scenarios and backtests on Jupiter Perps', ()
     expect(report.closeNow.received).toBeGreaterThan(0);
   });
 
+  it('CLI: --price prices a position at a set oracle price, keeping the liquidation price', async () => {
+    const fork = Fork.fromSnapshot(base);
+    const perps = await JupiterPerps.load(fork);
+    const alice = perps.createTrader('alice', { USDC: 1000 });
+    const { position } = perps.openPosition(alice, { market: 'SOL', side: 'short', sizeUsd: 1000, collateral: 100 });
+    const liquidationPrice = perps.liquidationPrice(position) as number;
+    const mainnet = perps.price('SOL');
+    const file = join(mkdtempSync(join(tmpdir(), 'futra-')), 'price.fsnap');
+    await fork.save(file);
+    const run = async (...args: string[]) => {
+      const io = capture();
+      expect(await main(['--snapshot', file, '--json', 'perps', 'position', position.toBase58(), ...args], io)).toBe(0);
+      return JSON.parse(io.out.join('\n'));
+    };
+
+    const atMainnet = await run();
+    expect(atMainnet.prices).toBeUndefined();
+    expect(atMainnet.liquidatableByFeesIn).not.toBe(0);
+
+    const past = await run('--price', `SOL=${(liquidationPrice * 1.01).toFixed(4)}`);
+    expect(past.prices).toEqual([{ symbol: 'SOL', mainnet, price: Number((liquidationPrice * 1.01).toFixed(4)) }]);
+    expect(past.liquidationPrice).toBe(atMainnet.liquidationPrice);
+    expect(past.oraclePrice).toBeCloseTo(liquidationPrice * 1.01, 4);
+    expect(past.liquidatableByFeesIn).toBe(0);
+
+    // A short gains when the price falls: closing pays more than at mainnet's price.
+    const down = await run('--price', 'SOL=-2%');
+    expect(down.oraclePrice).toBeCloseTo(mainnet * 0.98, 4);
+    expect(down.closeNow.receivedUsd).toBeGreaterThan(atMainnet.closeNow.receivedUsd + 15);
+  });
+
   it('CLI: perps position says what the address is when it is not a position', async () => {
     const fork = Fork.fromSnapshot(base);
     const perps = await JupiterPerps.load(fork);
@@ -200,6 +231,12 @@ describe('CLI errors', () => {
       expect(await main(['perps', 'position', 'x', '--after', after], io)).toBe(2);
       expect(io.err.join('\n')).toMatch(/--after <duration>.* is invalid/);
     }
+  });
+
+  it('exits 2 on a malformed --price', async () => {
+    const io = capture();
+    expect(await main(['perps', 'recent', '--price', 'SOL=-100%'], io)).toBe(2);
+    expect(io.err.join('\n')).toContain('expected TOKEN=PRICE or TOKEN=±PERCENT%');
   });
 
   it('exits 2 on an unknown --sort key', async () => {

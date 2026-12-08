@@ -89,6 +89,29 @@ at today’s prices, borrow fees do not make it liquidatable within 30 days
 closing it now pays 0.036946 BTC ($1,766.64, +$1,281.38 against the collateral) after the program’s fees
 ```
 
+`--price` asks the same questions at an oracle price you choose, absolute (`SOL=55`) or as a move
+from mainnet's (`SOL=-3%`), repeatable per token. Oracle, distance, fee time and `PNL IF CLOSED` are
+then at that price; the liquidation price stays the program's at mainnet prices. With SOL 3% lower,
+the two SOL longs on top are past their liquidation price (`now`) and closing them would return
+nothing:
+
+```
+$ futra perps recent -t 40 --sort distance --price SOL=-3%
+at SOL 58.0113 (mainnet 59.8055, -3.00%); liquidation prices are at mainnet prices
+
+8 positions · last 40 pool transactions: 34 succeeded · slot 479006888
+
+  MARKET           SIZE   COLLATERAL       ENTRY      ORACLE   LIQUIDATES AT   DISTANCE   FEES LIQUIDATE IN   PNL IF CLOSED   ADDRESS
+  LONG SOL      $628.48       $13.99     60.2753     58.0113         59.0937     +1.87%                 now         -$13.99   DhidSXVF6cegm6rQeFzRDn5rL6FRGt1usEQB1UFiVaXg
+  LONG SOL    $4,836.82       $75.52     60.0038     58.0113         59.2287     +2.10%                 now         -$75.52   FcgMvGfKaJiK3BGWYFnxNxuFGuwVud1MSS2ouaXHYSmt
+  LONG BTC      $808.54       $37.10   47,456.74   47,460.57       45,406.77     -4.33%           > 30 days          -$0.50   47XfHFqxLL8L6V4onj8fip2cRVEm1riJx6D7JVSCEF6n
+  SHORT SOL     $100.00        $1.60     59.7964     58.0113         60.5903     +4.45%           > 30 days          +$2.91   GS8m8hRBF8mYa5ayv8G5ftEdT92yKh249dtrvMuXprX
+  LONG ETH      $160.72       $15.91    1,445.16    1,445.24        1,305.95     -9.64%           > 30 days          -$0.10   29CiVXN1MP9MQYc4vpdUchRMrfbQbmqeKn8g2mXGWeCQ
+  LONG ETH      $778.19       $77.73    1,442.05    1,445.24        1,301.90     -9.92%           > 30 days          +$1.18   65XQ5KLa7f6ZS733oFWSp3eCsuXYnEZjncafzmR6RXst
+  LONG SOL    $2,206.00      $596.22     59.7761     58.0113         43.7809    -24.53%           > 30 days         -$66.67   7fE5VFGpCmRc6JfK2Bf7Ymqhh1NyR3F2xEVKWhPxSvDY
+  LONG SOL    $3,103.36    $1,080.12     59.9717     58.0113         39.2583    -32.33%           > 30 days        -$103.62   92jEEWcooDxLjWcuLaPDLGYmtj5iNX8YDXwXSdbfyW8E
+```
+
 ```
 $ futra world settle HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz
 if YES wins
@@ -211,6 +234,7 @@ futra perps position <address>               # a live position and its liquidati
 futra perps position <address> --after 7d     # ... and after 7 days of borrow fees (up to 30d)
 futra perps positions <wallet>               # all of a wallet's positions, with liquidation prices
 futra perps recent -t 100 --sort distance    # closest to liquidation first (also: --sort fees, size)
+futra perps positions <wallet> --price SOL=-5%  # the same table with SOL 5% lower (or SOL=55; repeatable)
 
 futra world markets -n 10                    # live markets by outstanding YES tokens
 futra world markets -n 10 --settle           # ... each settled YES and NO: wallets the program refuses to pay
@@ -258,9 +282,9 @@ Other clients take the same command: `{ "command": "npx", "args": ["futra", "mcp
 | Tool | Command |
 |---|---|
 | `perps_markets` | `perps markets` |
-| `perps_recent` | `perps recent` (`transactions`, `sort`, `all`) |
-| `perps_position` | `perps position` (`address`, `after`) |
-| `perps_positions` | `perps positions` (`owner`, `sort`, `all`) |
+| `perps_recent` | `perps recent` (`transactions`, `sort`, `all`, `prices`) |
+| `perps_position` | `perps position` (`address`, `after`, `prices`) |
+| `perps_positions` | `perps positions` (`owner`, `sort`, `all`, `prices`) |
 | `world_markets` | `world markets` (`limit`, `settle`, `createCashAccounts`) |
 | `world_settle` | `world settle` (`market`, `outcome`, `refused`, `createCashAccounts`) |
 | `run_scenario` | `run` (`scenario` object, or `path` to a file) |

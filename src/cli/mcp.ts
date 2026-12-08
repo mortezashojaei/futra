@@ -22,6 +22,13 @@ const sort = z
   .enum(['size', 'distance', 'fees'])
   .optional()
   .describe('size: largest first; distance: closest to liquidation first; fees: soonest fee liquidation first');
+const prices = z
+  .array(z.string())
+  .optional()
+  .describe(
+    'oracle prices to use instead of mainnet\'s, each "TOKEN=PRICE" or "TOKEN=±PERCENT%", e.g. ["SOL=-5%"]; liquidation prices stay at mainnet prices',
+  );
+const repeat = (name: string, values: string[] | undefined) => (values ?? []).flatMap((v) => [name, v]);
 const flag = (name: string, on: boolean | undefined) => (on ? [name] : []);
 const option = (name: string, value: string | number | undefined) => (value === undefined ? [] : [name, String(value)]);
 
@@ -48,6 +55,7 @@ export const TOOLS: Record<string, Tool> = {
         .describe('recent pool transactions to scan (default 20)'),
       sort,
       all: z.boolean().optional().describe('include closed position accounts'),
+      prices,
     }),
     argv: (a) => [
       'perps',
@@ -55,6 +63,7 @@ export const TOOLS: Record<string, Tool> = {
       ...option('-t', a.transactions),
       ...option('--sort', a.sort),
       ...flag('--all', a.all),
+      ...repeat('--price', a.prices),
     ],
   }),
   perps_position: tool({
@@ -63,8 +72,9 @@ export const TOOLS: Record<string, Tool> = {
     input: z.object({
       address: address.describe('position account'),
       after: z.string().optional().describe('borrow-fee accrual to project, up to 30d, e.g. "7d" or "12h"'),
+      prices,
     }),
-    argv: (a) => ['perps', 'position', a.address, ...option('--after', a.after)],
+    argv: (a) => ['perps', 'position', a.address, ...option('--after', a.after), ...repeat('--price', a.prices)],
   }),
   perps_positions: tool({
     description:
@@ -73,8 +83,16 @@ export const TOOLS: Record<string, Tool> = {
       owner: address.describe('wallet address'),
       sort,
       all: z.boolean().optional().describe('include closed position accounts'),
+      prices,
     }),
-    argv: (a) => ['perps', 'positions', a.owner, ...option('--sort', a.sort), ...flag('--all', a.all)],
+    argv: (a) => [
+      'perps',
+      'positions',
+      a.owner,
+      ...option('--sort', a.sort),
+      ...flag('--all', a.all),
+      ...repeat('--price', a.prices),
+    ],
   }),
   world_markets: tool({
     description:

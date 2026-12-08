@@ -7,6 +7,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `--price TOKEN=PRICE` or `TOKEN=±N%` (repeatable) on `futra perps position`, `positions` and
+  `recent`: oracle, distance, fee time and the close payout are computed at that price; liquidation
+  prices stay at mainnet prices. `prices` in `--json` lists each set price next to mainnet's, and
+  the MCP perps tools take a `prices` array.
 - `futra perps position` prints what closing the whole position now would pay its owner, from the
   program: the close runs in a sandbox with the owner's signature impersonated (`closeNow` in
   `--json`; the program's error name if it refuses). Library: `JupiterPerps.fetchCloseQuote()`.

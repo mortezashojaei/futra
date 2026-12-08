@@ -57,8 +57,23 @@ describe('futra mcp', () => {
     expect(calls).toEqual([['--snapshot', 'jlp.fsnap', '--json', 'perps', 'position', POSITION, '--after', '3d']]);
     expect(response.result).toEqual({ content: [{ type: 'text', text: '{"slot":1}' }] });
 
-    await request('tools/call', { name: 'perps_recent', arguments: { transactions: 50, sort: 'fees', all: true } });
-    expect(calls[1]?.slice(3)).toEqual(['perps', 'recent', '-t', '50', '--sort', 'fees', '--all']);
+    await request('tools/call', {
+      name: 'perps_recent',
+      arguments: { transactions: 50, sort: 'fees', all: true, prices: ['SOL=-5%', 'BTC=40000'] },
+    });
+    expect(calls[1]?.slice(3)).toEqual([
+      'perps',
+      'recent',
+      '-t',
+      '50',
+      '--sort',
+      'fees',
+      '--all',
+      '--price',
+      'SOL=-5%',
+      '--price',
+      'BTC=40000',
+    ]);
     await request('tools/call', { name: 'world_settle', arguments: { market: POSITION, createCashAccounts: true } });
     expect(calls[2]?.slice(3)).toEqual(['world', 'settle', POSITION, '--create-cash-accounts']);
     await request('tools/call', { name: 'world_markets', arguments: { limit: 5, settle: true } });
