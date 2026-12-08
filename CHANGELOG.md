@@ -7,6 +7,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `futra perps position` prints what closing the whole position now would pay its owner, from the
+  program: the close runs in a sandbox with the owner's signature impersonated (`closeNow` in
+  `--json`; the program's error name if it refuses). Library: `JupiterPerps.fetchCloseQuote()`.
 - `futra backtest` compares the strategy with holding the starting balances, and
   `BacktestResult.holdValueUsd` gives that baseline. The wallet change alone mostly showed the price
   move of the idle half of the capital.

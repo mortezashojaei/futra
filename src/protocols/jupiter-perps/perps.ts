@@ -114,6 +114,14 @@ export interface ClosePositionOptions {
   slippage?: number;
 }
 
+export interface CloseQuote {
+  /** Tokens the owner's wallet would receive, in the collateral asset. */
+  received: number;
+  receivedToken: string;
+  /** `received` at the collateral's oracle price. */
+  receivedUsd: number;
+}
+
 export interface ClosePositionResult {
   request: SuccessfulTransaction;
   fill: SuccessfulTransaction;
@@ -383,39 +391,66 @@ export class JupiterPerps {
    */
   closePosition(trader: Trader, position: AddressLike, options: ClosePositionOptions = {}): ClosePositionResult {
     const address = toPublicKey(position);
+    if (!this.position(address).owner.equals(trader.publicKey))
+      throw new FutraError(`position ${address.toBase58()} is not ${trader.name}'s`);
+    return this.#close(address, trader.publicKey, { signers: [trader.keypair] }, options);
+  }
+
+  /**
+   * What closing the entire position now would pay its owner, as the program computes it: the
+   * owner's signature is impersonated and the request-and-keeper close runs in a sandbox, so the
+   * fork is unchanged afterwards. Copies the owner's wallet and token account from mainnet first.
+   * Fees and price impact are the program's; the fill is at the current oracle price.
+   */
+  async fetchCloseQuote(position: AddressLike): Promise<CloseQuote> {
+    const address = toPublicKey(position);
     const state = this.position(address);
     if (!state.open) throw new FutraError(`position ${address.toBase58()} is not open`);
-    if (!state.owner.equals(trader.publicKey))
-      throw new FutraError(`position ${address.toBase58()} is not ${trader.name}'s`);
+    const { mint, symbol } = this.custody(state.collateralToken);
+    const ata = getAssociatedTokenAddressSync(mint, state.owner);
+    await this.fork.fetch([state.owner, ata]);
+    return this.fork.sandbox(() => {
+      // Lamports for the request account's rent, and the receiving token account if it is missing,
+      // so neither cost is counted against the payout.
+      this.fork.airdrop(state.owner, TRADER_LAMPORTS);
+      this.fork.setTokenBalance(state.owner, mint, this.fork.tokenBalance(ata));
+      const { received } = this.#close(address, state.owner, { impersonate: [state.owner] });
+      const priceUsd = this.price(symbol);
+      return { received, receivedToken: symbol, receivedUsd: received * priceUsd };
+    });
+  }
+
+  #close(
+    address: PublicKey,
+    owner: PublicKey,
+    signing: { signers: Keypair[] } | { impersonate: PublicKey[] },
+    options: ClosePositionOptions = {},
+  ): ClosePositionResult {
+    const state = this.position(address);
+    if (!state.open) throw new FutraError(`position ${address.toBase58()} is not open`);
     const custody = this.custody(state.market);
     const collateral = this.custody(state.collateralToken);
     const counter = this.#requestCounter++;
     const positionRequest = positionRequestAddress(address, counter, 'decrease');
     const positionRequestAta = getAssociatedTokenAddressSync(collateral.mint, positionRequest, true);
-    const receivingAccount = getAssociatedTokenAddressSync(collateral.mint, trader.publicKey);
+    const receivingAccount = getAssociatedTokenAddressSync(collateral.mint, owner);
     const entire = options.sizeUsd === undefined || options.sizeUsd >= state.sizeUsd;
     const slippage = options.slippage ?? DEFAULT_SLIPPAGE;
     const price = this.price(state.market);
     const limit = state.side === 'long' ? price * (1 - slippage) : price * (1 + slippage);
     const isNative = collateral.mint.equals(NATIVE_MINT);
     const wallet = () =>
-      this.fork.tokenBalance(receivingAccount) +
-      (isNative ? (this.fork.getAccount(trader.publicKey)?.lamports ?? 0n) : 0n);
+      this.fork.tokenBalance(receivingAccount) + (isNative ? (this.fork.getAccount(owner)?.lamports ?? 0n) : 0n);
 
     return this.fork.atomic(() => {
       const before = wallet();
       const request = this.fork.send(
         [
-          createAssociatedTokenAccountIdempotentInstruction(
-            trader.publicKey,
-            receivingAccount,
-            trader.publicKey,
-            collateral.mint,
-          ),
+          createAssociatedTokenAccountIdempotentInstruction(owner, receivingAccount, owner, collateral.mint),
           instruction(
             'createDecreasePositionMarketRequest',
             {
-              owner: trader.publicKey,
+              owner,
               receivingAccount,
               perpetuals: PERPETUALS,
               pool: this.pool,
@@ -443,7 +478,7 @@ export class JupiterPerps {
             },
           ),
         ],
-        { signers: [trader.keypair] },
+        signing,
       );
       this.advance(1);
       const fill = this.#keeperSend('fill the decrease request', [
@@ -451,7 +486,7 @@ export class JupiterPerps {
           'decreasePosition4',
           {
             keeper: this.keeper,
-            owner: trader.publicKey,
+            owner,
             transferAuthority: TRANSFER_AUTHORITY,
             perpetuals: PERPETUALS,
             pool: this.pool,
@@ -465,14 +500,7 @@ export class JupiterPerps {
           },
           { params: {} },
         ),
-        this.#closeRequest(
-          trader.publicKey,
-          positionRequest,
-          positionRequestAta,
-          address,
-          collateral,
-          receivingAccount,
-        ),
+        this.#closeRequest(owner, positionRequest, positionRequestAta, address, collateral, receivingAccount),
       ]);
       const received = fromBaseUnits(wallet() - before, collateral.decimals);
       return { request, fill, received, receivedToken: collateral.symbol };

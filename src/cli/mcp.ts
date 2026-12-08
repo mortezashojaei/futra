@@ -59,7 +59,7 @@ export const TOOLS: Record<string, Tool> = {
   }),
   perps_position: tool({
     description:
-      'One Jupiter Perps position: size, collateral, entry, oracle, the liquidation price the program computes, and optionally the liquidation price after some borrow-fee accrual.',
+      'One Jupiter Perps position: size, collateral, entry, oracle, the liquidation price the program computes, what closing it now would pay the owner (program-computed, in a sandbox), and optionally the liquidation price after some borrow-fee accrual.',
     input: z.object({
       address: address.describe('position account'),
       after: z.string().optional().describe('borrow-fee accrual to project, up to 30d, e.g. "7d" or "12h"'),

@@ -75,6 +75,20 @@ at today’s prices, borrow fees make it liquidatable in 5.4 days
 after 3 days of borrow fees, the program liquidates at 46,749.49 (-0.09% from today’s oracle)
 ```
 
+The last line of `perps position` comes from closing the whole position inside a sandbox, with the
+owner's signature impersonated and a keeper filling the request at the oracle price: what the
+program would pay the owner now, after its fees. The fork is unchanged afterwards. The same
+position later, after its owner added to it (`closeNow` in `--json`):
+
+```
+$ futra perps position Gbv4HxDjCiEBVpEQmtmtrjjjkjsUPvVhAHMhdZyJJNK8
+LONG BTC  $101,271.22 notional · $485.25 collateral · 208.7x
+entry 47,184.75 · oracle 47,816.84
+the program liquidates at 47,087.22 (-1.53% from the oracle)
+at today’s prices, borrow fees do not make it liquidatable within 30 days
+closing it now pays 0.036946 BTC ($1,766.64, +$1,281.38 against the collateral) after the program’s fees
+```
+
 ```
 $ futra world settle HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz
 if YES wins

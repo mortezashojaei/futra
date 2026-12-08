@@ -8,6 +8,7 @@ export { DovesOracle, type OraclePrice } from './oracle.js';
 export {
   type ClosePositionOptions,
   type ClosePositionResult,
+  type CloseQuote,
   type Custody,
   JupiterPerps,
   type JupiterPerpsOptions,

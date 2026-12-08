@@ -163,6 +163,20 @@ describe.skipIf(!canPrepare(CACHE))('Jupiter Perps (original program)', () => {
     expect(result.received).toBeGreaterThan(1.1); // collateral back plus ~0.2 SOL profit, minus fees
   });
 
+  it('quotes a close as the owner, without a key and without changing the fork', async () => {
+    const bob = perps.createTrader('bob', { SOL: 10 });
+    const { position } = perps.openPosition(bob, { market: 'SOL', side: 'long', sizeUsd: 500, collateral: 1 });
+    perps.advance(60);
+    perps.setPrice('SOL', perps.price('SOL') * 1.05);
+    const hash = fork.stateHash();
+    const quote = await perps.fetchCloseQuote(position);
+    expect(fork.stateHash()).toBe(hash);
+    expect(perps.position(position).open).toBe(true);
+    expect(quote.receivedToken).toBe('SOL');
+    expect(quote.receivedUsd).toBeCloseTo(quote.received * perps.price('SOL'), 6);
+    expect(perps.closePosition(bob, position).received).toBeCloseTo(quote.received, 9);
+  });
+
   it('partially closes a position', () => {
     const { alice, position } = shortSol();
     perps.advance(60);

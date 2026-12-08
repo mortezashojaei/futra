@@ -1,7 +1,7 @@
 import { SystemProgram } from '@solana/web3.js';
 import { type Command, InvalidArgumentError } from 'commander';
-import { FutraError } from '../../core/errors.js';
-import { JupiterPerps, MAX_FEE_HORIZON, type Position } from '../../protocols/jupiter-perps/index.js';
+import { FutraError, TransactionFailedError } from '../../core/errors.js';
+import { type CloseQuote, JupiterPerps, MAX_FEE_HORIZON, type Position } from '../../protocols/jupiter-perps/index.js';
 import { parseDuration } from '../../scenario/schema.js';
 import { type CliContext, parseAddress } from '../context.js';
 import { formatPercent, formatPrice, formatUsd, table } from '../output.js';
@@ -48,8 +48,9 @@ export function registerPerps(program: Command, cli: CliContext): void {
       const position = await jup.fetchPosition(address);
       const row = analyse(jup, position);
       const outlook = position.open && options.after !== undefined ? afterFees(jup, position, options.after) : {};
-      cli.output({ slot: jup.fork.forkSlot, ...row, ...outlook }, () => {
-        cli.print(describe(cli, row, outlook));
+      const close = position.open ? await closeNow(jup, position) : {};
+      cli.output({ slot: jup.fork.forkSlot, ...row, ...outlook, ...close }, () => {
+        cli.print(describe(cli, row, outlook, close));
       });
     });
 
@@ -239,6 +240,20 @@ function afterFees(jup: JupiterPerps, p: Position, seconds: number): AfterFees {
   };
 }
 
+/** What closing the entire position now pays, or why the program refuses to close it. */
+interface CloseNow {
+  closeNow?: CloseQuote | { error: string };
+}
+
+async function closeNow(jup: JupiterPerps, p: Position): Promise<CloseNow> {
+  try {
+    return { closeNow: await jup.fetchCloseQuote(p.address) };
+  } catch (error) {
+    if (!(error instanceof TransactionFailedError)) throw error;
+    return { closeNow: { error: error.result.error.name ?? error.result.error.message } };
+  }
+}
+
 function formatSeconds(seconds: number): string {
   const [value, unit] =
     seconds >= 2 * 86_400
@@ -249,7 +264,7 @@ function formatSeconds(seconds: number): string {
   return `${Number(value.toFixed(1))} ${unit}`;
 }
 
-function describe(cli: CliContext, r: PositionRow, { after }: AfterFees = {}): string {
+function describe(cli: CliContext, r: PositionRow, { after }: AfterFees = {}, { closeNow }: CloseNow = {}): string {
   if (!r.open) return `${r.address} is closed`;
   const lines = [
     `${cli.style('bold', `${r.side.toUpperCase()} ${r.market}`)}  ${formatUsd(r.sizeUsd)} notional · ${formatUsd(r.collateralUsd)} collateral · ${(r.sizeUsd / r.collateralUsd).toFixed(1)}x`,
@@ -275,7 +290,18 @@ function describe(cli: CliContext, r: PositionRow, { after }: AfterFees = {}): s
         : `after ${formatSeconds(after.seconds)} of borrow fees, the program liquidates at ${formatPrice(after.liquidationPrice)} (${formatPercent(after.distance ?? 0)} from today’s oracle)`,
     );
   }
+  if (closeNow) {
+    lines.push(
+      'error' in closeNow
+        ? `the program refuses to close it now (${closeNow.error})`
+        : `closing it now pays ${formatPrice(closeNow.received)} ${closeNow.receivedToken} (${formatUsd(closeNow.receivedUsd)}, ${formatSignedUsd(closeNow.receivedUsd - r.collateralUsd)} against the collateral) after the program’s fees`,
+    );
+  }
   return lines.join('\n');
+}
+
+function formatSignedUsd(value: number): string {
+  return value < 0 ? formatUsd(value) : `+${formatUsd(value)}`;
 }
 
 function parseAfter(value: string): number {

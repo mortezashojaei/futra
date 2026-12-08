@@ -131,7 +131,10 @@ describe.skipIf(!canPrepare(JLP))('scenarios and backtests on Jupiter Perps', ()
 
     const io = capture();
     expect(await main(['--snapshot', file, '--json', 'perps', 'position', position.toBase58()], io)).toBe(0);
-    expect(JSON.parse(io.out.join('\n')).liquidatableByFeesIn).toBe(expected);
+    const report = JSON.parse(io.out.join('\n'));
+    expect(report.liquidatableByFeesIn).toBe(expected);
+    expect(report.closeNow).toMatchObject({ receivedToken: 'USDC' });
+    expect(report.closeNow.received).toBeGreaterThan(0);
   });
 
   it('CLI: perps position says what the address is when it is not a position', async () => {
