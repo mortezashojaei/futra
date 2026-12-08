@@ -41,7 +41,7 @@ export function registerPerps(program: Command, cli: CliContext): void {
       const jup = await JupiterPerps.load(await cli.fork());
       const position = await jup.fetchPosition(address);
       const row = analyse(jup, position);
-      const outlook = position.open ? feeOutlook(jup, position, options.after) : {};
+      const outlook = position.open && options.after !== undefined ? afterFees(jup, position, options.after) : {};
       cli.output({ slot: jup.fork.forkSlot, ...row, ...outlook }, () => {
         cli.print(describe(cli, row, outlook));
       });
@@ -106,6 +106,18 @@ function positionTable(rows: PositionRow[]): string {
       value: (r) => (r.distance === null ? '—' : formatPercent(r.distance)),
       align: 'right',
     },
+    {
+      header: 'FEES LIQUIDATE IN',
+      value: (r) =>
+        !r.open
+          ? '—'
+          : r.liquidatableByFeesIn === null
+            ? `> ${formatSeconds(MAX_FEE_HORIZON)}`
+            : r.liquidatableByFeesIn === 0
+              ? 'now'
+              : formatSeconds(r.liquidatableByFeesIn),
+      align: 'right',
+    },
     { header: 'ADDRESS', value: (r) => r.address },
   ]);
 }
@@ -123,6 +135,11 @@ interface PositionRow {
   liquidationPrice: number | null;
   /** Oracle move to the liquidation price, as a fraction. */
   distance: number | null;
+  /**
+   * Seconds until borrow fees alone make the program accept liquidation at today's prices; null if
+   * closed or not within MAX_FEE_HORIZON.
+   */
+  liquidatableByFeesIn: number | null;
 }
 
 function analyse(jup: JupiterPerps, p: Position): PositionRow {
@@ -140,32 +157,29 @@ function analyse(jup: JupiterPerps, p: Position): PositionRow {
     oraclePrice,
     liquidationPrice,
     distance: liquidationPrice === null ? null : liquidationPrice / oraclePrice - 1,
+    liquidatableByFeesIn: p.open ? jup.secondsToLiquidation(p.address) : null,
   };
 }
 
-/** What borrow fees do to a position if prices stay where they are. */
-interface FeeOutlook {
-  /** Seconds until the program accepts liquidation at today's prices; null if not within MAX_FEE_HORIZON. */
-  liquidatableByFeesIn?: number | null;
+/** The liquidation price after `seconds` of borrow fees, at today's prices. */
+interface AfterFees {
   after?: { seconds: number; liquidationPrice: number | null; distance: number | null };
 }
 
-function feeOutlook(jup: JupiterPerps, p: Position, after: number | undefined): FeeOutlook {
-  const outlook: FeeOutlook = { liquidatableByFeesIn: jup.secondsToLiquidation(p.address) };
-  if (after !== undefined) {
-    const liquidationPrice = jup.fork.sandbox(() => {
-      jup.advance(after);
-      jup.refreshOracles();
-      return jup.liquidationPrice(p.address);
-    });
-    const oraclePrice = jup.price(p.market);
-    outlook.after = {
-      seconds: after,
+function afterFees(jup: JupiterPerps, p: Position, seconds: number): AfterFees {
+  const liquidationPrice = jup.fork.sandbox(() => {
+    jup.advance(seconds);
+    jup.refreshOracles();
+    return jup.liquidationPrice(p.address);
+  });
+  const oraclePrice = jup.price(p.market);
+  return {
+    after: {
+      seconds,
       liquidationPrice,
       distance: liquidationPrice === null ? null : liquidationPrice / oraclePrice - 1,
-    };
-  }
-  return outlook;
+    },
+  };
 }
 
 function formatSeconds(seconds: number): string {
@@ -178,7 +192,7 @@ function formatSeconds(seconds: number): string {
   return `${Number(value.toFixed(1))} ${unit}`;
 }
 
-function describe(cli: CliContext, r: PositionRow, outlook: FeeOutlook = {}): string {
+function describe(cli: CliContext, r: PositionRow, { after }: AfterFees = {}): string {
   if (!r.open) return `${r.address} is closed`;
   const lines = [
     `${cli.style('bold', `${r.side.toUpperCase()} ${r.market}`)}  ${formatUsd(r.sizeUsd)} notional · ${formatUsd(r.collateralUsd)} collateral · ${(r.sizeUsd / r.collateralUsd).toFixed(1)}x`,
@@ -189,16 +203,14 @@ function describe(cli: CliContext, r: PositionRow, outlook: FeeOutlook = {}): st
       ? 'the program would not liquidate this position at any price'
       : `the program liquidates at ${cli.style('bold', formatPrice(r.liquidationPrice))} (${formatPercent(r.distance ?? 0)} from the oracle)`,
   );
-  const { liquidatableByFeesIn: feesIn, after } = outlook;
-  if (feesIn !== undefined) {
-    lines.push(
-      feesIn === null
-        ? `at today’s prices, borrow fees do not make it liquidatable within ${formatSeconds(MAX_FEE_HORIZON)}`
-        : feesIn === 0
-          ? 'the program would liquidate it at today’s prices'
-          : `at today’s prices, borrow fees make it liquidatable in ${formatSeconds(feesIn)}`,
-    );
-  }
+  const feesIn = r.liquidatableByFeesIn;
+  lines.push(
+    feesIn === null
+      ? `at today’s prices, borrow fees do not make it liquidatable within ${formatSeconds(MAX_FEE_HORIZON)}`
+      : feesIn === 0
+        ? 'the program would liquidate it at today’s prices'
+        : `at today’s prices, borrow fees make it liquidatable in ${formatSeconds(feesIn)}`,
+  );
   if (after) {
     lines.push(
       after.liquidationPrice === null

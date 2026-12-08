@@ -30,33 +30,47 @@ did not come from mainnet is logged.
   - See which wallets the program would refuse to pay.
 
 ```
-$ futra perps recent -t 10
-2 positions · last 10 pool transactions: 10 succeeded · slot 478808873
+$ futra perps recent -t 100
+13 positions · last 100 pool transactions: 74 succeeded · slot 478837643
 
-  MARKET           SIZE   COLLATERAL       ENTRY      ORACLE   LIQUIDATES AT   DISTANCE   ADDRESS
-  SHORT BTC   $9,642.18       $68.08   46,914.76   46,784.44       47,121.39     +0.72%   GTBnNZ6wcPsaTgX6aohQjgwdy9hxUCZGKDnBTPYCkh6V
-  SHORT SOL   $1,977.60       $29.26     59.2264     59.1303         59.9424     +1.37%   D15mqrxsYzK4kc4H9WtR3qdHXnCdxAcScTDk5ByYR3Ko
+  MARKET            SIZE   COLLATERAL       ENTRY      ORACLE   LIQUIDATES AT   DISTANCE   FEES LIQUIDATE IN   ADDRESS
+  LONG BTC    $61,796.07    $1,265.28   46,644.44   46,777.91       45,812.88     -2.06%           > 30 days   5NgaCB2z29Ex9XhcnQGvWaBTUboDVDQ7ZyzrDG42g9XB
+  LONG BTC    $28,710.24      $129.52   46,790.36   46,777.91       46,703.67     -0.16%            4.7 days   Gbv4HxDjCiEBVpEQmtmtrjjjkjsUPvVhAHMhdZyJJNK8
+  SHORT SOL   $20,347.32      $285.73     59.3818     59.3740         60.0589     +1.15%           > 30 days   HXHqrYVR8bi6gUUS3h8WJD258xppHzGaKxZxpSi671nf
+  SHORT BTC   $15,107.75      $780.73   46,980.08   46,777.91       49,281.83     +5.35%           > 30 days   AVsr35wxmAvmBNrPawa4wHdTMWH1ByzTZFa7RwW7z4tF
+  SHORT SOL   $14,431.76      $227.03     59.3650     59.3740         60.1386     +1.29%           > 30 days   Dh9UaJwZfYNx8cZyeuwaftYiNwf29XL3bTTprnpuwxMm
+  LONG SOL    $12,447.81      $316.98     59.2826     59.3740         57.9317     -2.43%           > 30 days   EZp4MbN7FDbhVuRGAmuwcGBr1SD9MKfwLDmPujnALrtR
+  LONG SOL     $4,494.80       $41.86     59.3655     59.3740         58.9717     -0.68%             20 days   B85rM868U5GtQGmE2kAmVBB9XdCgxUVDQvdVAZ6uYD8a
+  SHORT BTC    $2,388.95       $33.36   46,666.57   46,777.91       47,194.75     +0.89%           > 30 days   GxWzwUxP5UEu2de7ogC9NVNeg5Z862rXFmQk4B85VVP9
+  LONG BTC     $1,485.76      $148.58   46,647.35   46,777.91       42,106.97     -9.99%           > 30 days   4kk34wwWqHAEc9vsWxfE7MqTBwZPmjCPRMfRGHZmFNc8
+  LONG BTC       $529.41       $10.60   46,786.09   46,777.91       45,972.77     -1.72%           > 30 days   EJg17HyujmeUYRYwTfqbAxjjfzmrhG7wos6Et9csptkj
+  LONG BTC       $381.66       $17.93   46,891.91   46,777.91       44,813.60     -4.20%           > 30 days   9EizKM3GPZSWmjaUCwM8n9gWs2tbZaS9ecRnDzzihXBK
+  LONG SOL       $245.33        $9.82     59.3714     59.3740         57.1525     -3.74%           > 30 days   CPVE5w63ZxD81wiZ31h1t6BhHa3CC64QHuqyDHZn2dv1
+  LONG SOL        $62.70       $31.28     59.1902     59.3740         29.8174    -49.78%           > 30 days   8ZdGUUCw1GsQZcuosQW4AibpM2WiJb9QEs3QfMiuhUN1
 
-$ futra perps position GTBnNZ6wcPsaTgX6aohQjgwdy9hxUCZGKDnBTPYCkh6V
-SHORT BTC  $9,642.18 notional · $68.08 collateral · 141.6x
-entry 46,914.76 · oracle 46,789.64
-the program liquidates at 47,120.91 (+0.71% from the oracle)
+$ futra perps position Gbv4HxDjCiEBVpEQmtmtrjjjkjsUPvVhAHMhdZyJJNK8
+LONG BTC  $28,710.24 notional · $129.52 collateral · 221.7x
+entry 46,790.36 · oracle 46,825.31
+the program liquidates at 46,705.27 (-0.26% from the oracle)
+at today’s prices, borrow fees make it liquidatable in 7.8 days
 ```
 
 `perps recent` finds open positions in the pool's latest transactions, so it always has live ones to
 show. The addresses above will close eventually; run it to get current ones.
 
-Borrow fees keep moving that price while the position stays open. `perps position` also asks the
-program how long fees alone take to liquidate it at today's prices, and `--after` prices
-liquidation at a future time:
+Borrow fees keep moving the liquidation price while a position stays open. `FEES LIQUIDATE IN` is
+how long fees alone take to make the program accept liquidation if prices stay where they are. It
+depends on the price: for the 221.7x BTC long it reads 4.7, 7.8 and 5.4 days in the three runs shown
+here, because BTC moved between them. `--after` gives the program's liquidation price after that
+much fee accrual:
 
 ```
-$ futra perps position DbXzNP465h8KPt3VzxHCBCzr8UKD68xnWwpUCC5X2u1L --after 7d
-LONG BTC  $1,313.98 notional · $13.21 collateral · 99.5x
-entry 46,914.47 · oracle 46,824.60
-the program liquidates at 46,567.39 (-0.55% from the oracle)
-at today’s prices, borrow fees make it liquidatable in 16.6 days
-after 7 days of borrow fees, the program liquidates at 46,675.99 (-0.32% from today’s oracle)
+$ futra perps position Gbv4HxDjCiEBVpEQmtmtrjjjkjsUPvVhAHMhdZyJJNK8 --after 3d
+LONG BTC  $28,710.24 notional · $129.52 collateral · 221.7x
+entry 46,790.36 · oracle 46,789.47
+the program liquidates at 46,703.79 (-0.18% from the oracle)
+at today’s prices, borrow fees make it liquidatable in 5.4 days
+after 3 days of borrow fees, the program liquidates at 46,749.49 (-0.09% from today’s oracle)
 ```
 
 ```
@@ -124,7 +138,7 @@ Futra forks from `https://api.mainnet-beta.solana.com` by default.
 
 ```bash
 futra perps markets                          # pool tokens and oracle prices
-futra perps recent                           # open positions from the latest pool transactions
+futra perps recent                           # open positions from the latest pool transactions, with liquidation prices
 futra perps position <address>               # a live position and its liquidation price
 futra perps position <address> --after 7d     # ... and after 7 days of borrow fees (up to 30d)
 futra perps positions <wallet>               # all of a wallet's positions, with liquidation prices

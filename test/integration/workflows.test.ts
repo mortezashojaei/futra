@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { main } from '../../src/cli/main.js';
 import type { Io } from '../../src/cli/output.js';
@@ -79,6 +81,22 @@ describe.skipIf(!canPrepare(JLP))('scenarios and backtests on Jupiter Perps', ()
     const report = JSON.parse(io.out.join('\n'));
     expect(report.passed).toBe(true);
     expect(report.values.day30).toBeGreaterThan(report.values.day0);
+  });
+
+  it('CLI: reports when borrow fees alone make a position liquidatable', async () => {
+    const fork = Fork.fromSnapshot(base);
+    const perps = await JupiterPerps.load(fork);
+    const alice = perps.createTrader('alice', { USDC: 1000 });
+    const { position } = perps.openPosition(alice, { market: 'SOL', side: 'short', sizeUsd: 1000, collateral: 100 });
+    perps.setPrice('SOL', (perps.liquidationPrice(position) as number) * 0.999);
+    const expected = perps.secondsToLiquidation(position) as number;
+    expect(expected).toBeGreaterThan(0);
+    const file = join(mkdtempSync(join(tmpdir(), 'futra-')), 'near-liquidation.fsnap');
+    await fork.save(file);
+
+    const io = capture();
+    expect(await main(['--snapshot', file, '--json', 'perps', 'position', position.toBase58()], io)).toBe(0);
+    expect(JSON.parse(io.out.join('\n')).liquidatableByFeesIn).toBe(expected);
   });
 
   it('CLI: lists markets in a table', async () => {
