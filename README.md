@@ -1,38 +1,33 @@
 # Futra
 
+**A flight simulator for Solana markets.**
+
+Futra copies a live market from mainnet onto your laptop: its real production program and its real
+state, down to every open position. Then you play out what could happen next. Crash the price,
+fast-forward a month, send in a thousand traders, resolve the bet. Every result is what the real
+program does, not what a model guesses it would do.
+
 <p align="center">
   <a href="https://github.com/mortezashojaei/futra/raw/main/media/futra-demo.mp4">
     <img src="https://raw.githubusercontent.com/mortezashojaei/futra/main/media/futra-demo.gif" alt="Futra in 30 seconds: the exact liquidation price of a live Jupiter Perps position, settling a live World prediction market, and a reproducible scenario" width="100%">
   </a>
   <br>
-  <sub>30 seconds of real Futra output. <a href="https://github.com/mortezashojaei/futra/raw/main/media/futra-demo.mp4">Full-quality video (MP4, 1080p)</a>.</sub>
+  <sub>30 seconds of real output · <a href="https://github.com/mortezashojaei/futra/raw/main/media/futra-demo.mp4">full-quality video</a></sub>
 </p>
 
-**Know what a live Solana market will do before it happens.**
-
-Futra copies a protocol's production program and its live state from mainnet into an SVM that runs
-inside your process. A plain fork lacks the actors that keep a market moving, so Futra plays them:
-keepers, oracles, operators, market makers, and crowds of traders.
-
-From there you can move prices, advance time, trade, liquidate, resolve, pay out and rewind, each
-in milliseconds and offline after the first fork. Every number Futra reports comes from running the
-unmodified mainnet program. Every input that did not come from mainnet is logged.
-
-Futra supports two markets:
-
-- **[Jupiter Perpetuals](https://jup.ag/perps).** Get the exact liquidation price of any live
-  position, fill trades through Jupiter's real request-and-keeper flow, simulate crowds and
-  crashes, and backtest strategies.
-- **[World](https://world.xyz) prediction markets.** Resolve any live market and push every payout,
-  find the winners the program would refuse to pay, and simulate trading through World's real
-  market maker before the event.
-
-## Quick start
-
 ```bash
-npx futra perps recent                 # live positions, with the price the program liquidates each at
-npx futra perps position <address>     # one position: liquidation price, fee drift, what closing pays
+npx futra perps recent
 ```
+
+Futra works today with **[Jupiter Perpetuals](https://jup.ag/perps)** (the JLP pool) and
+**[World](https://world.xyz)** prediction markets.
+
+## What you can find out
+
+### Where does a position break?
+
+Futra asks Jupiter's program itself at what price it would liquidate any live position. It also
+reports how long borrow fees take to get there, and what closing the position would pay now.
 
 ```
 $ futra perps position BjFJGrgGtGrqX1DRb9edSNE6dYgtQskgJYynbPhEcszS
@@ -43,13 +38,10 @@ at today’s prices, borrow fees do not make it liquidatable within 30 days
 closing it now pays 17.7410 SOL ($1,064.41, +$552.64 against the collateral) after the program’s fees
 ```
 
-Node 22 or later. The public RPC endpoint works for Jupiter Perps. World commands and
-`perps positions` need an RPC that serves `getProgramAccounts`, such as Helius. Set it with
-`FUTRA_RPC_URL` (a `.env` file works) or `--rpc`. Futra never prints API keys.
-
-## What it answers
-
 ### Will this market pay its winners?
+
+Futra resolves a live prediction market on your machine and makes every payout through World's
+program.
 
 ```
 $ futra world settle HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz
@@ -61,198 +53,140 @@ if YES wins
   refused     10 wallets, 569.63 CASH: InsufficientFundsForRent
 ```
 
-On World's largest market the vault is solvent, but the production program refuses 76 of 302
-winners. All 76 refusals have one cause: the winner has no CASH token account, and the rent the
-program recovers is too little to create one. `--create-cash-accounts` creates those accounts and
-pays again; the program then pays all 302 winners, for 0.117 SOL of rent. `--fix-transactions`
-prints the mainnet transactions that apply the fix. `world markets --settle` runs the same check
-across markets, and `--alert` exits `3` when a winner would go unpaid, so a CI job can catch it
-before resolution.
+On World's largest market, the money is there, but the program would refuse to pay 76 of its 302
+winners. Futra traces all 76 to one cause: those winners have no account to receive the payout.
+Add `--create-cash-accounts` and Futra proves the fix works: every winner gets paid, for 0.117 SOL
+of rent. `--fix-transactions` prints the mainnet transactions that apply it.
 
-### What happens if the crowd does this?
+### What happens if people do this?
 
-A scenario can put people in the market. A **crowd** is many traders following one rule: the side
-they take, how large, how much leverage, when they enter and when they leave. A **path** moves the
-price tick by tick. At every tick the keeper liquidates what the program accepts, then traders exit,
-then traders enter. The behaviour is the assumption you supply. Every trade, refusal and
-liquidation is the program's own.
+Describe a crowd of traders and how the price moves. Futra sends each trader through the real
+program, tick by tick, with a keeper liquidating whatever the program allows. From
+[crowd-crash.json](examples/scenarios/crowd-crash.json):
 
 ```json
 { "do": "crowd", "name": "momentum longs", "traders": 150, "market": "SOL", "side": "long",
-  "sizeUsd": { "min": 2000, "max": 40000 }, "leverage": { "min": 20, "max": 100 }, "enter": { "over": "3h" } },
-{ "do": "path", "market": "SOL", "change": "-18%", "over": "6h", "every": "15m", "as": "crash" }
+  "sizeUsd": { "min": 2000, "max": 40000 }, "leverage": { "min": 20, "max": 100 } },
+{ "do": "path", "market": "SOL", "change": "-18%", "over": "6h" }
 ```
 
 ```
 $ futra --snapshot jlp.fsnap run examples/scenarios/crowd-crash.json
 ...
-crowds
   CROWD            SIDE        TRADERS   ENTERED   OPEN   TOOK PROFIT   STOPPED OUT   TIMED OUT   LIQUIDATED   REFUSED           PNL
   momentum longs   LONG SOL        150       150      0                                                  150             -$62,300.45
   shorts           SHORT SOL        40        40      0            40                                                    +$47,160.38
   dip buyers       LONG SOL         50        50      0                          47                        3             -$22,419.24
 ```
 
-The full report also has a timeline of liquidations, pool value and utilisation, all computed by the
-program. Real mainnet positions can join the crowds: `"positions": { "recent": 200 }` copies in every
-open position from the latest pool transactions, and the report lists which of them the keeper
-liquidates, in order.
+The crowd's rules are your assumptions. Every fill, refusal, fee and liquidation comes from the
+program. You can also run today's real positions through the same crash and see which ones are
+liquidated, in what order, and what happens to the pool.
 
-Prediction markets work the same way. On World, crowds buy YES or NO from World's market maker,
-running its own mainnet program, while the maker's fair price follows the path:
+Prediction markets work the same way: crowds buy and sell through World's real market maker as
+belief moves. In one run on the Albon market, the maker sold YES until it hit its limit and then
+refused every later buyer. It ended up facing a $79,535 loss if YES wins.
+
+## Why not just use…
+
+- **A risk model or spreadsheet?** A model re-implements the protocol's math and drifts from it.
+  Futra asks the program itself.
+- **Devnet?** Devnet has none of the real positions, liquidity or markets. Futra uses mainnet's.
+- **A plain mainnet fork?** On a plain fork the program sits idle: no oracle updates, no keepers to
+  fill orders, no operator to resolve markets, no traders. Futra plays every one of these roles,
+  and logs each input it makes up.
+
+## Who it is for
+
+- **Traders and bot builders:** know your liquidation price and test strategies against the real
+  program.
+- **Risk teams and liquidity providers:** stress-test the pool with today's open positions.
+- **Prediction-market operators and market makers:** check a market will pay out before it
+  resolves, and see your exposure if belief swings.
+- **Agents:** `futra mcp` gives an AI agent every command as a tool, including writing and running
+  scenarios.
+
+## How it works
 
 ```
-$ futra run examples/scenarios/world-crowd.json
-...
-market maker in this market: CASH -$79,535.19, YES +0.00, NO +86,016.44 · makes -$79,535.19 if YES wins, +$6,481.25 if NO wins
+ mainnet ──── copy program + accounts ────▶  in-process Solana VM (LiteSVM)
+                                                  ▲
+                         Futra plays the missing actors: oracle, keeper,
+                         operator, market maker, crowds of traders
+                                                  │
+                                                  ▼
+                 results from the unmodified program + a log of every made-up input
 ```
 
-On "Alexander Albon wins DC26", the maker sold YES until it held 100,000 NO and then refused every
-buyer. It would not buy YES back, so take-profit orders never filled. It ends the rally losing
-$79,535 if YES wins.
-
-### Does my strategy survive the real program?
-
-```
-$ futra --snapshot jlp.fsnap backtest examples/strategies/sma-crossover.mjs --bars 336
-SOL · 336 bars · 46 trades · 0 liquidations
-...
-wallet $20,000.00 → $20,992.10; holding the starting balances: $21,069.13
-strategy vs holding -$77.02
-```
-
-The program executes every open, close and liquidation, with borrow fees accruing as bars advance
-the clock. Bars come from a CSV file, from Binance, or from a seeded random walk.
-
-The [guide](docs/GUIDE.md) walks through every command and option with real output.
+- **Real where it counts.** The production program and mainnet state decide every outcome.
+- **Honest about the rest.** Prices you set, balances you give traders, and signatures Futra
+  stands in for are listed in every report.
+- **Fast and repeatable.** Each action takes milliseconds. Save a snapshot and everything runs
+  offline, and the same scenario always gives the same result.
 
 ## Scenarios
 
-A scenario is a JSON file that you can write by hand, generate with an agent, review in a pull request
-and run in CI. Editors autocomplete it from the published JSON Schema. Runs are deterministic: the same
-scenario from the same snapshot produces the same state hash, crowds included.
+A scenario is a JSON file of steps: trade, move the price, advance time, add a crowd, resolve, and
+check the result. Write one by hand, have an agent write it, or run it in CI, where a failed check
+exits `1`.
 
 ```json
 {
-  "$schema": "https://unpkg.com/futra/schema/scenario.schema.json",
   "name": "A SOL squeeze liquidates a 10x short at the program's own threshold",
   "protocol": "jupiter-perps",
   "traders": { "alice": { "USDC": 1000 } },
   "steps": [
     { "do": "open", "trader": "alice", "market": "SOL", "side": "short", "sizeUsd": 1000, "collateral": 100, "as": "short" },
-    { "do": "snapshot", "name": "opened" },
     { "do": "price", "market": "SOL", "toLiquidation": "short", "beyond": "-0.05%" },
     { "do": "liquidate", "position": "short", "expect": "refused" },
     { "do": "price", "market": "SOL", "toLiquidation": "short", "beyond": "+0.05%" },
-    { "do": "liquidate", "position": "short", "expect": "success" },
-    { "do": "restore", "name": "opened" },
-    { "do": "expect", "position": "short", "open": true }
+    { "do": "liquidate", "position": "short", "expect": "success" }
   ]
 }
 ```
 
-| Protocol | Steps |
-|---|---|
-| any | `advance`, `snapshot`, `restore` |
-| `jupiter-perps` | `open`, `close`, `price`, `liquidate`, `liquidationPrice`, `expect`, `expectBalance`, `crowd`, `path`, `expectCrowd` |
-| `world` | `holder`, `resolve`, `redeem`, `settle`, `expectCash`, `expectSolvent`, `crowd`, `path`, `expectCrowd`, `expectMaker` |
+More are in [examples/scenarios](examples/scenarios). Editors autocomplete steps from the published
+[JSON Schema](schema/scenario.schema.json).
+
+## Get started
 
 ```bash
-futra snapshot perps -o jlp.fsnap                        # freeze live state, program bytes included
-futra --snapshot jlp.fsnap run examples/scenarios/squeeze-liquidation.json
+npm install futra          # CLI and TypeScript library, Node 22+
+npx futra --help
 ```
 
-A failed expectation exits `1`. The report, which `--json` prints in full, names every program error and
-lists every synthetic input. See [examples/scenarios](examples/scenarios).
-
-## Library
+Jupiter Perps works on the public RPC. World needs an RPC that serves `getProgramAccounts`, such as
+Helius. Set it in `FUTRA_RPC_URL` or a `.env` file.
 
 ```ts
-import { Fork, JupiterPerps, PerpsSimulation } from 'futra';
+import { Fork, JupiterPerps } from 'futra';
 
-const fork = new Fork();                                  // FUTRA_RPC_URL or the public endpoint
-const perps = await JupiterPerps.load(fork);              // program, pool, custodies, oracles
-
-const alice = perps.createTrader('alice', { USDC: 1_000 });
-const { position } = perps.openPosition(alice, { market: 'SOL', side: 'short', sizeUsd: 1_000, collateral: 100 });
-const threshold = perps.liquidationPrice(position);       // asked of the program, not a formula
-
-const market = new PerpsSimulation(perps);
-market.addCrowd({ name: 'degens', traders: 100, market: 'SOL', side: 'long', sizeUsd: 5_000, leverage: { min: 30, max: 90 } });
-const crash = market.path({ market: 'SOL', to: perps.price('SOL') * 0.9, seconds: 6 * 3_600 });
-crash.liquidations;                                       // in order, with size and price
-crash.poolValueUsd;                                       // { start, end, change }, from the program
+const perps = await JupiterPerps.load(new Fork());
+const trader = perps.createTrader('alice', { USDC: 1_000 });
+const { position } = perps.openPosition(trader, { market: 'SOL', side: 'short', sizeUsd: 1_000, collateral: 100 });
+perps.liquidationPrice(position);   // the program's answer, not a formula
 ```
 
-```ts
-import { Fork, World } from 'futra';
+The [guide](docs/GUIDE.md) covers every command, the simulation, backtesting and the library, with
+real output. [Architecture](docs/ARCHITECTURE.md) explains the design and
+[research](docs/RESEARCH.md) the evidence behind it.
 
-const fork = new Fork();
-const market = await World.load(fork, 'HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz');
-await market.fetchHolders();
-const ifYes = fork.sandbox(() => market.settle('YES'));   // settle, report, then undo everything
-ifYes.solvent;                                            // the vault covers every winning token
-ifYes.refusals;                                           // one entry per wallet the program refuses to pay
-```
+## Limits
 
-Only loading touches the network. Everything after it is synchronous, local and deterministic.
-`fork.sandbox(fn)` undoes everything `fn` changed. See the [library reference](docs/GUIDE.md#library-reference).
-
-## Agents
-
-`futra mcp` serves the commands as Model Context Protocol tools, so an agent can query the programs and
-run scenarios it writes:
-
-```bash
-claude mcp add futra -- npx futra mcp
-```
-
-## What is real and what is synthetic
-
-| Real: mainnet state, executed by the original programs | Synthetic: always logged |
-|---|---|
-| Jupiter Perps program, pool, custodies, vaults; every fill, fee, borrow charge and liquidation | Oracle prices and their timestamps |
-| World's program, markets, vaults and holders; every resolution and payout | Trader balances and SOL for rent |
-| World's market maker (JanusFI); every buy, sell and refusal | The maker's fair price |
-| SPL Token, Token-2022, Associated Token Account | Keeper, operator and router signatures (impersonated) |
-| The pool's value, as the program computes it | Crowd behaviour, price paths and the outcome you resolve |
-
-Signature verification is off, but programs still enforce their signer, owner and authority checks.
-Each report ends with a summary of synthetic writes and impersonated signers.
-
-## Limitations
-
-- **Two protocols.** Futra supports Jupiter Perps (the JLP pool) and World. Drift's production
-  program no longer runs that protocol ([research](docs/RESEARCH.md)).
-- **No historical state.** RPCs do not serve accounts at past slots. Backtests replay a price path
-  on today's pool, not past states.
-- **The market moves only as you script it.** No other LPs or markets move. Crowds follow fixed
-  rules and do not react to each other. Liquidations do not push the price.
-- **Off-chain actors are played, not run.** Fills impersonate Jupiter keepers, and maker trades use
-  DFlow's router accounts, both as seen in December 2026; if either rotates, the failure names the
-  cause. The maker's quoter is replaced by the fair price you set. DFlow's own routing and fees are
-  skipped.
-- **Checks happen at ticks.** Liquidation is checked at each tick or bar, not continuously.
-- **Market orders only.** Limit orders and on-chain take-profit/stop-loss orders are not wrapped.
-- **Fee projections stop at 30 days.** Beyond about 33 days the program's own arithmetic overflows
-  for USDC-collateral shorts.
-- **World's layout is reverse-engineered,** since World publishes no IDL. Split outcomes are not
-  settled.
+- Two markets so far: Jupiter Perps and World.
+- No past states. Futra starts from today's mainnet; backtests replay price paths on today's pool.
+- The market moves only as you script it. Crowds follow fixed rules, and liquidations don't push
+  the price.
+- Futra stands in for Jupiter's keepers and World's market-maker quoter, using their mainnet
+  accounts as of December 2026. If those accounts change, trades fail with the program's own error.
+- The [guide](docs/GUIDE.md#simulating-a-market) and [architecture](docs/ARCHITECTURE.md) list the
+  finer points.
 
 ## Development
 
 ```bash
-npm install
-npm run check     # lint, typecheck, all tests
+npm install && npm run check    # lint, typecheck, tests against the original programs
 ```
 
-Unit tests run offline. Integration tests run the original mainnet programs. Their first run forks
-mainnet into `.futra/` (World tests need `FUTRA_RPC_URL` with `getProgramAccounts`), and later runs
-are offline. [ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the design and
-[RESEARCH.md](docs/RESEARCH.md) the evidence behind it.
-
-## License
-
-Apache-2.0. The Jupiter Perps IDL comes from the community repository
-`julianfssen/jupiter-perps-anchor-idl-parsing`, with one instruction added; see [NOTICE](NOTICE).
-Futra is not affiliated with Jupiter, World or DFlow.
+Apache-2.0. Futra is not affiliated with Jupiter, World or DFlow. The Jupiter Perps IDL is from
+`julianfssen/jupiter-perps-anchor-idl-parsing`; see [NOTICE](NOTICE).
