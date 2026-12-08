@@ -56,9 +56,20 @@ if YES wins
   refused     10 wallets, 569.63 CASH: InsufficientFundsForRent
 ```
 
-Every refusal above is the production program's own error. A pushed payout has to create the
-winner's CASH token account, and the program refuses when the wallet cannot pay that account's
-rent.
+Every refusal above is the production program's own error. None of the 76 refused wallets had a
+CASH token account before settlement, so each payout had to create one, and the program refused
+while doing it. Creating the account is not enough to explain it: 68 paid wallets had no CASH account
+either. `--refused` names the wallets, so they can be checked one by one:
+
+```
+$ futra world settle HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz --outcome YES --refused
+...
+  WALLET                                         YES TOKENS   PROGRAM ERROR
+  77UzJV9fJN6gTpB8mjKDSJh9zDQbM5TkCggKRB2hK6Rx   337.634938   InsufficientFundsForRent
+  2K23fH8NL9g5EPZ15QtEYkRLJxs8tRPRcsaABkfoHukv   294.441042   InsufficientLamportsForSettlementAta
+  319EqSgt7eVNg9c43orqUdn19XYt39Stz9BKsF5YFNa5   290.268657   InsufficientLamportsForSettlementAta
+  ...
+```
 
 ## Install
 
@@ -87,6 +98,7 @@ futra perps positions <wallet>               # all of a wallet's positions, with
 futra world markets -n 10                    # live markets by outstanding YES tokens
 futra world market <address>                 # state, group, holders
 futra world settle <address>                 # resolve YES and NO in turn, push every payout
+futra world settle <address> --refused       # also list each wallet the program refuses to pay
 
 futra snapshot perps -o jlp.fsnap            # freeze live state, program bytes included
 futra snapshot world <address> -o world.fsnap
@@ -136,6 +148,7 @@ const ifYes = fork.sandbox(() => market.settle('YES'));   // settle, report, the
 const ifNo = fork.sandbox(() => market.settle('NO'));
 ifYes.solvent;                                            // vault covers every winning token
 ifYes.refused;                                            // [{ reason, wallets, amount }]
+ifYes.refusals;                                           // [{ user, reason, amount }], one per wallet
 ```
 
 ### Design

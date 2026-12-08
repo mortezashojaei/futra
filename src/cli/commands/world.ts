@@ -57,14 +57,18 @@ export function registerWorld(program: Command, cli: CliContext): void {
     .description('resolve as the operator and push every payout; reports whether each winner is paid in full')
     .argument('<address>', 'market account')
     .option('--outcome <outcome>', 'YES, NO or both', parseOutcome, 'both')
-    .action(async (address: string, options: { outcome: 'YES' | 'NO' | 'both' }) => {
+    .option('--refused', 'list each wallet the program refuses to pay')
+    .action(async (address: string, options: { outcome: 'YES' | 'NO' | 'both'; refused?: boolean }) => {
       const market = await loadWithHolders(cli, address);
       const outcomes = options.outcome === 'both' ? (['YES', 'NO'] as const) : [options.outcome];
       const reports = outcomes.map((outcome) => market.fork.sandbox(() => market.settle(outcome)));
       cli.output({ slot: market.fork.forkSlot, reports }, () => {
         const group = market.group ? ` (group ${market.group.toBase58()})` : '';
         cli.print(`${cli.style('bold', address)}${group} · slot ${market.fork.forkSlot}`);
-        for (const r of reports) cli.print(`\n${describeSettlement(cli, r)}`);
+        for (const r of reports) {
+          cli.print(`\n${describeSettlement(cli, r)}`);
+          if (options.refused && r.refusals.length > 0) cli.print(`\n${refusalTable(r)}`);
+        }
         cli.print(
           cli.style(
             'dim',
@@ -105,6 +109,14 @@ function describeSettlement(cli: CliContext, r: SettlementReport): string {
     );
   }
   return lines.join('\n');
+}
+
+function refusalTable(r: SettlementReport): string {
+  return table(r.refusals, [
+    { header: 'WALLET', value: (f) => f.user },
+    { header: `${r.outcome} TOKENS`, value: (f) => formatNumber(f.amount, 6), align: 'right' },
+    { header: 'PROGRAM ERROR', value: (f) => f.reason },
+  ]);
 }
 
 function parseCount(value: string): number {

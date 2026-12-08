@@ -10,6 +10,14 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - `futra perps recent` and `JupiterPerps.fetchRecentPositions()`: open positions found in the JLP
   pool's latest transactions, with the program's liquidation prices. Needs no `getProgramAccounts`,
   so it runs on the public endpoint.
+- `futra world settle --refused` and `SettlementReport.refusals`: each wallet the program refuses
+  to pay, with its amount and the program's error. `--json` output includes the list.
+
+### Fixed
+
+- The README and research notes said refused World payouts came from wallets that could not pay
+  token-account rent. Wallet SOL balances do not support that: some paid wallets hold no SOL and
+  one refused wallet holds 0.62 SOL. The notes now state only what was observed.
 
 ## [0.1.0] - 2026-12-07
 

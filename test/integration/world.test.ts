@@ -71,6 +71,26 @@ describe.skipIf(!canPrepare(CACHE, { needsGpa: true }))('World prediction market
     expect(report.solvent).toBe(true);
   });
 
+  it('lists every refused wallet, matching the totals per program error', async () => {
+    const world = await standalone();
+    const report = world.settle('YES');
+    for (const { reason, wallets, amount } of report.refused) {
+      const listed = report.refusals.filter((f) => f.reason === reason);
+      expect(listed).toHaveLength(wallets);
+      expect(listed.reduce((sum, f) => sum + f.amount, 0)).toBeCloseTo(amount, 4);
+    }
+    expect(report.refusals).toHaveLength(report.refused.reduce((n, f) => n + f.wallets, 0));
+    const owners = new Set(
+      world
+        .holders('YES')
+        .filter((h) => h.isWallet)
+        .map((h) => h.owner.toBase58()),
+    );
+    for (const f of report.refusals) expect(owners.has(f.user)).toBe(true);
+    const paid = new Set(report.payouts.map((p) => p.user));
+    for (const f of report.refusals) expect(paid.has(f.user)).toBe(false);
+  });
+
   it('pays nothing to the losing side', async () => {
     const world = await standalone();
     const yesHolder = world.holders('YES').find((h) => h.isWallet) as { owner: PublicKey };

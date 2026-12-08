@@ -88,6 +88,8 @@ export interface SettlementReport {
   totalPaid: number;
   /** Winning wallets the program refused to pay, grouped by the program's error. */
   refused: { reason: string; wallets: number; amount: number }[];
+  /** Each refused wallet, largest amount first. */
+  refusals: { user: string; reason: string; amount: number }[];
   /** Winning wallets with no World user settings (the program pays the wallet itself). */
   walletsWithoutSettings: number;
   payouts: { user: string; receiver: string; burned: number; paid: number }[];
@@ -462,6 +464,7 @@ export class World {
       walletsPaid: 0,
       totalPaid: 0,
       refused: [],
+      refusals: [],
       walletsWithoutSettings: 0,
       payouts: [],
     };
@@ -495,6 +498,7 @@ export class World {
         entry.wallets++;
         entry.amount += units(holder.amount);
         refused.set(reason, entry);
+        report.refusals.push({ user: holder.owner.toBase58(), reason, amount: holder.amount });
       }
     }
     report.owedToWallets = toCash(owed);
@@ -503,6 +507,7 @@ export class World {
     report.refused = [...refused]
       .map(([reason, v]) => ({ reason, wallets: v.wallets, amount: toCash(v.amount) }))
       .sort((a, b) => b.amount - a.amount);
+    report.refusals.sort((a, b) => b.amount - a.amount);
     report.vaultAfter = this.state().vaultCash;
     report.solvent = units(report.vaultBefore) >= owed + programs;
     return report;

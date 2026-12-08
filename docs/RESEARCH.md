@@ -218,8 +218,11 @@ signature and the outcome we chose.
 resolving YES and pushing every payout paid 226 wallets 13,064.48 CASH. The vault (16,930.64 CASH)
 covers all 16,930.04 winning tokens. The program refused 76 wallets (3,865.56 CASH):
 `InsufficientLamportsForSettlementAta` (59), `InsufficientFundsForRent` (10) and
-`CouldNotInitPayoutReceiverSettlementAta` (7). A push payout creates the receiver's CASH token
-account, and wallets without SOL cannot fund it. 274 of those holders have no user-settings
+`CouldNotInitPayoutReceiverSettlementAta` (7). Rechecked at slot 478,812,976 with the same
+totals: none of the 76 refused wallets had a CASH token account before settlement, while 68 paid
+wallets had none either and the program created it. Wallet SOL does not separate the two groups:
+16 paid wallets hold 0 SOL and one refused wallet holds 0.62 SOL. The exact condition behind
+the three errors is not yet identified. 274 of those holders have no user-settings
 account; the program pays them without one (no settings were created). If NO wins, the whole NO
 side is held by the market maker, which World does not push.
 
