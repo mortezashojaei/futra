@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-08
+
 ### Fixed
 
 - `restore` in a scenario now rewinds the crowds along with the fork. Before, crowds kept their
