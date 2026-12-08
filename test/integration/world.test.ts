@@ -123,6 +123,8 @@ describe.skipIf(!canPrepare(WORLD_CACHE, { needsGpa: true }))('World prediction 
     expect(report.walletsPaid).toBe(plain.walletsPaid + plain.refusals.length);
     expect(report.totalPaid).toBeCloseTo(report.owedToWallets, 4);
     expect(report.cashAccountsCreated).toBe(plain.refusals.length);
+    expect(report.cashAccounts).toHaveLength(report.cashAccountsCreated);
+    for (const a of report.cashAccounts) expect(fork.getAccount(a.address)).toBeTruthy();
     expect(report.cashAccountRent).toBeCloseTo(
       (report.cashAccountsCreated * Number(fork.rentExempt(CASH_ACCOUNT_SIZE))) / LAMPORTS_PER_SOL,
       9,

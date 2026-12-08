@@ -296,6 +296,19 @@ describe('CLI errors', () => {
     expect(io.err.join('\n')).toMatch(/--create-cash-accounts needs --settle/);
   });
 
+  it('exits 2 on world settle --fix-transactions without --create-cash-accounts', async () => {
+    const io = capture();
+    const argv = [
+      'world',
+      'settle',
+      '11111111111111111111111111111111',
+      '--fix-transactions',
+      '11111111111111111111111111111111',
+    ];
+    expect(await main(argv, io)).toBe(2);
+    expect(io.err.join('\n')).toMatch(/--fix-transactions needs --create-cash-accounts/);
+  });
+
   it('exits 2 on world markets --alert without --settle', async () => {
     const io = capture();
     expect(await main(['world', 'markets', '--alert'], io)).toBe(2);

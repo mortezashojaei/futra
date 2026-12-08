@@ -7,6 +7,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `futra world settle --create-cash-accounts --fix-transactions <payer>`: the unsigned mainnet
+  transactions that create the CASH accounts the fix needed (ten per transaction, paid by
+  `<payer>`), each simulated on mainnet first; exits 1 if a simulation fails. `--json` carries them
+  as `fix`. `SettlementReport.cashAccounts` lists the accounts created;
+  `createCashAccountInstruction()` is exported.
 - `--alert` on `futra world settle` and `world markets --settle`: exit code 3 when the program would
   leave a wallet winner unpaid (resolve refused, vault short, or a payout refused; for `markets`,
   also a market that could not be settled). The outcomes or markets are named on stderr and in

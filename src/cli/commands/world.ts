@@ -1,6 +1,12 @@
-import type { PublicKey } from '@solana/web3.js';
+import { PublicKey, TransactionMessage, VersionedTransaction } from '@solana/web3.js';
 import { type Command, InvalidArgumentError } from 'commander';
-import { type MarketListing, type SettlementReport, World } from '../../protocols/world/index.js';
+import type { Fork } from '../../core/fork.js';
+import {
+  createCashAccountInstruction,
+  type MarketListing,
+  type SettlementReport,
+  World,
+} from '../../protocols/world/index.js';
 import { type CliContext, parseAddress } from '../context.js';
 import { formatNumber, table } from '../output.js';
 import { ALERT_EXIT_CODE } from './perps.js';
@@ -149,7 +155,7 @@ export function registerWorld(program: Command, cli: CliContext): void {
       });
     });
 
-  world
+  const settle = world
     .command('settle')
     .description('resolve as the operator and push every payout; reports whether each winner is paid in full')
     .argument('<address>', 'market account', parseAddress)
@@ -157,11 +163,25 @@ export function registerWorld(program: Command, cli: CliContext): void {
     .option('--refused', 'list each wallet the program refuses to pay')
     .option('--create-cash-accounts', 'create the missing CASH account of each refused winner and pay again')
     .option('--alert', ALERT_HELP)
+    .option(
+      '--fix-transactions <payer>',
+      'with --create-cash-accounts: print unsigned mainnet transactions that create those accounts, paid by <payer>, simulated on mainnet first',
+      parseAddress,
+    )
     .action(
       async (
         address: string,
-        options: { outcome: 'YES' | 'NO' | 'both'; refused?: boolean; createCashAccounts?: boolean; alert?: boolean },
+        options: {
+          outcome: 'YES' | 'NO' | 'both';
+          refused?: boolean;
+          createCashAccounts?: boolean;
+          alert?: boolean;
+          fixTransactions?: string;
+        },
       ) => {
+        if (options.fixTransactions && !options.createCashAccounts) {
+          settle.error('error: --fix-transactions needs --create-cash-accounts');
+        }
         const market = await loadWithHolders(cli, address);
         const outcomes = options.outcome === 'both' ? (['YES', 'NO'] as const) : [options.outcome];
         const createCashAccounts = options.createCashAccounts === true;
@@ -173,7 +193,18 @@ export function registerWorld(program: Command, cli: CliContext): void {
           ? { outcomes: reports.filter((r) => leavesWinnersUnpaid(summarizeSettlement(r))).map((r) => r.outcome) }
           : undefined;
         if (alert && alert.outcomes.length > 0) cli.exitCode = ALERT_EXIT_CODE;
-        cli.output({ slot: market.fork.forkSlot, title, reports, ...(alert ? { alert } : {}) }, () => {
+        const fix = options.fixTransactions
+          ? await fixTransactions(market.fork, new PublicKey(options.fixTransactions), market.state().cashMint, reports)
+          : undefined;
+        if (fix?.simulations.some((s) => s.error)) cli.exitCode = 1;
+        const data = {
+          slot: market.fork.forkSlot,
+          title,
+          reports,
+          ...(alert ? { alert } : {}),
+          ...(fix ? { fix } : {}),
+        };
+        cli.output(data, () => {
           const group = market.group ? ` (group ${market.group.toBase58()})` : '';
           if (title) cli.print(cli.style('bold', title));
           cli.print(`${cli.style('bold', address)}${group} · slot ${market.fork.forkSlot}`);
@@ -187,6 +218,7 @@ export function registerWorld(program: Command, cli: CliContext): void {
               `\nimpersonated only the operator ${market.state().operator.toBase58()}; nothing was written to the market`,
             ),
           );
+          if (fix) cli.print(`\n${describeFix(cli, fix)}`);
         });
         if (alert && !cli.options.json) {
           if (alert.outcomes.length === 0) cli.note('\nevery winner is paid in full');
@@ -194,6 +226,96 @@ export function registerWorld(program: Command, cli: CliContext): void {
         }
       },
     );
+}
+
+/** Unsigned mainnet transactions that create the CASH accounts a settlement created on the fork. */
+export interface FixTransactions {
+  payer: string;
+  /** Each account once, across all settled outcomes. */
+  accounts: { owner: string; address: string }[];
+  blockhash: string;
+  /** Base64 wire transactions (v0), signatures left empty for the payer to sign. */
+  transactions: string[];
+  /** Mainnet `simulateTransaction` of each, without signature checks. */
+  simulations: { slot: number; error: string | null; unitsConsumed: number | null }[];
+}
+
+/** Associated-account creations per transaction; 10 keeps a v0 transaction under 1,232 bytes. */
+export const CASH_ACCOUNTS_PER_TRANSACTION = 10;
+
+/** Build the instructions into transactions of at most `CASH_ACCOUNTS_PER_TRANSACTION` creations each. */
+export function cashAccountTransactions(
+  payer: PublicKey,
+  cashMint: PublicKey,
+  owners: string[],
+  blockhash: string,
+): VersionedTransaction[] {
+  const transactions: VersionedTransaction[] = [];
+  for (let i = 0; i < owners.length; i += CASH_ACCOUNTS_PER_TRANSACTION) {
+    const instructions = owners
+      .slice(i, i + CASH_ACCOUNTS_PER_TRANSACTION)
+      .map((owner) => createCashAccountInstruction(payer, owner, cashMint));
+    const message = new TransactionMessage({ payerKey: payer, recentBlockhash: blockhash, instructions });
+    transactions.push(new VersionedTransaction(message.compileToV0Message()));
+  }
+  return transactions;
+}
+
+async function fixTransactions(
+  fork: Fork,
+  payer: PublicKey,
+  cashMint: PublicKey,
+  reports: SettlementReport[],
+): Promise<FixTransactions> {
+  const accounts = [...new Map(reports.flatMap((r) => r.cashAccounts).map((a) => [a.address, a])).values()];
+  const { blockhash } = await fork.query((rpc) => rpc.getLatestBlockhash());
+  const transactions = cashAccountTransactions(
+    payer,
+    cashMint,
+    accounts.map((a) => a.owner),
+    blockhash,
+  );
+  const simulations: FixTransactions['simulations'] = [];
+  for (const tx of transactions) {
+    const { context, value } = await fork.query((rpc) =>
+      rpc.simulateTransaction(tx, { sigVerify: false, replaceRecentBlockhash: true }),
+    );
+    simulations.push({
+      slot: context.slot,
+      error: value.err === null ? null : typeof value.err === 'string' ? value.err : JSON.stringify(value.err),
+      unitsConsumed: value.unitsConsumed ?? null,
+    });
+  }
+  return {
+    payer: payer.toBase58(),
+    accounts,
+    blockhash,
+    transactions: transactions.map((tx) => Buffer.from(tx.serialize()).toString('base64')),
+    simulations,
+  };
+}
+
+function describeFix(cli: CliContext, fix: FixTransactions): string {
+  if (fix.accounts.length === 0) return 'no CASH account is missing for a refused winner; nothing to send';
+  const failed = fix.simulations.filter((s) => s.error);
+  const slots = [...new Set(fix.simulations.map((s) => s.slot))].join(', ');
+  const verdict =
+    failed.length === 0
+      ? `all ${plural(fix.transactions.length, 'transaction')} succeed in a mainnet simulation (slot ${slots})`
+      : cli.style(
+          'red',
+          `${failed.length} of ${fix.transactions.length} fail in a mainnet simulation (slot ${slots}): ${failed[0]?.error}`,
+        );
+  return [
+    cli.style(
+      'bold',
+      `${plural(fix.transactions.length, 'unsigned transaction')} to create the ${plural(fix.accounts.length, 'CASH account')} on mainnet, fee and rent paid by ${fix.payer}`,
+    ),
+    `  ${verdict}`,
+    cli.style('dim', `  blockhash ${fix.blockhash} expires in about a minute; sign with the payer and send, or rerun`),
+    '',
+    ...fix.transactions,
+  ].join('\n');
 }
 
 async function loadWithHolders(cli: CliContext, address: string): Promise<World> {

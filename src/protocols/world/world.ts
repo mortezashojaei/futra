@@ -99,6 +99,8 @@ export interface SettlementReport {
   cashAccountsCreated: number;
   /** SOL locked as rent in those accounts. */
   cashAccountRent: number;
+  /** Those accounts: each refused receiver and the CASH token account created for it. */
+  cashAccounts: { owner: string; address: string }[];
   payouts: { user: string; receiver: string; burned: number; paid: number }[];
 }
 
@@ -511,6 +513,7 @@ export class World {
       walletsWithoutSettings: 0,
       cashAccountsCreated: 0,
       cashAccountRent: 0,
+      cashAccounts: [],
       payouts: [],
     };
     // Totals are kept in base units so sums are exact.
@@ -533,6 +536,10 @@ export class World {
         const created = this.#createCashAccount(r.receiver, before.cashMint);
         if (created > 0n) {
           report.cashAccountsCreated++;
+          report.cashAccounts.push({
+            owner: r.receiver.toBase58(),
+            address: ata(before.cashMint, r.receiver).toBase58(),
+          });
           rent += created;
           r = this.redeem(holder.owner);
         }
@@ -572,16 +579,7 @@ export class World {
   #createCashAccount(owner: PublicKey, cashMint: PublicKey): bigint {
     const address = ata(cashMint, owner);
     if (this.fork.getAccount(address)) return 0n;
-    this.fork.send([
-      createAssociatedTokenAccountIdempotentInstruction(
-        this.fork.payer.publicKey,
-        address,
-        owner,
-        cashMint,
-        TOKEN_2022_PROGRAM_ID,
-        ASSOCIATED_TOKEN_PROGRAM_ID,
-      ),
-    ]);
+    this.fork.send([createCashAccountInstruction(this.fork.payer.publicKey, owner, cashMint)]);
     return this.fork.getAccount(address)?.lamports ?? 0n;
   }
 
@@ -602,6 +600,24 @@ export class World {
       { impersonate: [user] },
     );
   }
+}
+
+/** Creates `owner`'s CASH token account (Token-2022 associated account), paid by `payer`; a no-op if it exists. */
+export function createCashAccountInstruction(
+  payer: PublicKey,
+  owner: AddressLike,
+  cashMint: AddressLike,
+): TransactionInstruction {
+  const ownerKey = toPublicKey(owner);
+  const mint = toPublicKey(cashMint);
+  return createAssociatedTokenAccountIdempotentInstruction(
+    payer,
+    ata(mint, ownerKey),
+    ownerKey,
+    mint,
+    TOKEN_2022_PROGRAM_ID,
+    ASSOCIATED_TOKEN_PROGRAM_ID,
+  );
 }
 
 function resolveInstruction(signer: PublicKey, market: PublicKey, group: PublicKey | null, bps: number) {

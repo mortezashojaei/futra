@@ -164,6 +164,25 @@ if YES wins
 
 That is 0.11698224 SOL of rent to pay out the 3,865.55 CASH the program refused.
 
+To apply that fix on mainnet, `--fix-transactions <payer>` adds the unsigned transactions that
+create exactly those accounts, ten per transaction, with fee and rent paid by `<payer>`. Futra first
+simulates each on mainnet (without signature checks) and exits `1` if one fails, for example when
+the payer has no SOL. The payer signs and sends them; the blockhash expires in about a minute. Here
+the payer is the market's operator, and each base64 line is cut short:
+
+```
+$ futra world settle HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz --outcome YES --create-cash-accounts --fix-transactions DDucv2DeUsTsg1rfAcWAnUSUVpqfdHEzxX66ARB2JYVg
+...
+8 unsigned transactions to create the 76 CASH accounts on mainnet, fee and rent paid by DDucv2DeUsTsg1rfAcWAnUSUVpqfdHEzxX66ARB2JYVg
+  all 8 transactions succeed in a mainnet simulation (slot 479065883)
+  blockhash 5V5gabNoPr4iXAunvB94qGAHrrnKqrGbSKBdPPU4jriy expires in about a minute; sign with the payer and send, or rerun
+
+AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA...
+...
+```
+
+`--json` carries them as `fix` (payer, accounts, blockhash, transactions, simulations).
+
 ```
 $ futra world settle HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz --outcome YES --refused
 ...
@@ -292,6 +311,7 @@ futra world market <address>                 # state, group, holders
 futra world settle <address>                 # resolve YES and NO in turn, push every payout
 futra world settle <address> --refused       # also list each wallet the program refuses to pay
 futra world settle <address> --create-cash-accounts  # create refused winners' CASH accounts and pay again
+futra world settle <address> --create-cash-accounts --fix-transactions <payer>  # ... and print the mainnet transactions that do it
 futra world settle <address> --alert         # exit 3 if the program would leave a winner unpaid
 
 futra snapshot perps -o jlp.fsnap            # freeze live state, program bytes included

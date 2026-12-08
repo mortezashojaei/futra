@@ -1,5 +1,13 @@
+import { getAssociatedTokenAddressSync, TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
+import { Keypair, PublicKey, type VersionedTransaction } from '@solana/web3.js';
 import { describe, expect, it } from 'vitest';
-import { describeOutcome, leavesWinnersUnpaid, summarizeSettlement } from '../../src/cli/commands/world.js';
+import {
+  CASH_ACCOUNTS_PER_TRANSACTION,
+  cashAccountTransactions,
+  describeOutcome,
+  leavesWinnersUnpaid,
+  summarizeSettlement,
+} from '../../src/cli/commands/world.js';
 import { type SettlementReport, titleMatches } from '../../src/index.js';
 
 const report = (overrides: Partial<SettlementReport>): SettlementReport => ({
@@ -22,6 +30,7 @@ const report = (overrides: Partial<SettlementReport>): SettlementReport => ({
   walletsWithoutSettings: 0,
   cashAccountsCreated: 0,
   cashAccountRent: 0,
+  cashAccounts: [],
   payouts: [{ user: 'u', receiver: 'r', burned: 70, paid: 70 }],
   ...overrides,
 });
@@ -72,5 +81,37 @@ describe('titleMatches', () => {
     expect(titleMatches('Max Verstappen wins DC26', 'verstappen albon')).toBe(false);
     expect(titleMatches(null, 'btc')).toBe(false);
     expect(titleMatches('BTC Up', '   ')).toBe(false);
+  });
+});
+
+describe('cashAccountTransactions', () => {
+  const payer = Keypair.generate().publicKey;
+  const cashMint = Keypair.generate().publicKey;
+  const owners = Array.from({ length: 23 }, () => Keypair.generate().publicKey.toBase58());
+  const transactions = cashAccountTransactions(payer, cashMint, owners, Keypair.generate().publicKey.toBase58());
+
+  it('splits the creations into transactions that fit the 1,232-byte limit', () => {
+    expect(transactions.map((tx) => tx.message.compiledInstructions.length)).toEqual([
+      CASH_ACCOUNTS_PER_TRANSACTION,
+      CASH_ACCOUNTS_PER_TRANSACTION,
+      23 - 2 * CASH_ACCOUNTS_PER_TRANSACTION,
+    ]);
+    for (const tx of transactions) expect(tx.serialize().length).toBeLessThanOrEqual(1232);
+  });
+
+  it('creates each owner its Token-2022 CASH account, paid by the payer', () => {
+    const tx = transactions[0] as VersionedTransaction;
+    const keys = tx.message.staticAccountKeys;
+    expect(keys[0]?.equals(payer)).toBe(true);
+    expect(tx.message.header.numRequiredSignatures).toBe(1);
+    const ix = tx.message.compiledInstructions[0];
+    const accounts = ix?.accountKeyIndexes.map((i) => keys[i]?.toBase58());
+    const ata = getAssociatedTokenAddressSync(
+      cashMint,
+      new PublicKey(owners[0] as string),
+      true,
+      TOKEN_2022_PROGRAM_ID,
+    );
+    expect(accounts?.slice(0, 4)).toEqual([payer.toBase58(), ata.toBase58(), owners[0], cashMint.toBase58()]);
   });
 });
