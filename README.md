@@ -183,6 +183,17 @@ each market resolved and paid out on the local fork only; `world settle <market>
 `no wallet winners` means every winning token is held by a program account, such as World's
 market maker, which the operator does not push payouts to. `TITLE` is the YES token's name as World set
 it in the mint's metadata; some name only the outcome (`Byron Donalds (Yes)`), not the question.
+`--search` (`-s`) keeps the markets whose title contains every given word, so a market can be found
+and settled by name. It reads the titles of open markets (5,082 today) 100 at a time, largest first, until
+`-n` match; a rare word scans them all (about 17 seconds on a paid RPC):
+
+```
+$ futra world markets -s "btc up" -n 3
+  MARKET                                         YES SUPPLY   TITLE
+  FA2wQmFrLEEuvNXuQJ3kV9z27z8c4KojxPKx5PLsC5fN     1,058.03   BTC Up
+  ENFgyf9q3473DMdGWGVQ79aU1PxvYrNBWvRmcccragXh       501.10   BTC Up
+  CSW2L2fuyoEfmdsKJR7zC2sEMuPdVGAfX5a5ykktuR9Z        20.33   BTC Up
+```
 
 With `--create-cash-accounts`, each refused winner's missing CASH account is created and the
 payout sent again, and the program then pays every winner in all 10:
@@ -238,6 +249,7 @@ futra perps recent -t 100 --sort distance    # closest to liquidation first (als
 futra perps positions <wallet> --price SOL=-5%  # the same table with SOL 5% lower (or SOL=55; repeatable)
 
 futra world markets -n 10                    # live markets by outstanding YES tokens
+futra world markets -s verstappen --settle   # find markets by title words and settle them
 futra world markets -n 10 --settle           # ... each settled YES and NO: wallets the program refuses to pay
 futra world markets -n 10 --settle --create-cash-accounts  # ... paying refused winners after creating their CASH accounts
 futra world market <address>                 # state, group, holders
@@ -286,7 +298,7 @@ Other clients take the same command: `{ "command": "npx", "args": ["futra", "mcp
 | `perps_recent` | `perps recent` (`transactions`, `sort`, `all`, `prices`) |
 | `perps_position` | `perps position` (`address`, `after`, `prices`) |
 | `perps_positions` | `perps positions` (`owner`, `sort`, `all`, `prices`) |
-| `world_markets` | `world markets` (`limit`, `settle`, `createCashAccounts`) |
+| `world_markets` | `world markets` (`limit`, `search`, `settle`, `createCashAccounts`) |
 | `world_settle` | `world settle` (`market`, `outcome`, `refused`, `createCashAccounts`) |
 | `run_scenario` | `run` (`scenario` object, or `path` to a file) |
 | `scenario_schema` | `schema` |

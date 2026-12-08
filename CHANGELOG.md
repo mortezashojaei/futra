@@ -7,6 +7,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `futra world markets --search <words>` (`-s`): only markets whose title contains every word, any
+  case; works with `--settle`. Titles are read 100 markets at a time, largest first, until `-n`
+  match. Library: `World.listMarkets(fork, { search })`, `titleMatches()`; MCP `world_markets` takes
+  `search`.
 - `futra world markets`, `world market` and `world settle` show each market's title: the YES
   token's name from its Token-2022 metadata (`title` in `--json`, `MarketState.title`,
   `MarketListing.title`), so a market can be recognised without opening its address.

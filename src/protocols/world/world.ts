@@ -110,6 +110,13 @@ export interface MarketListing {
   yesSupply: number;
 }
 
+/** Whether `title` contains every whitespace-separated word of `search`, ignoring case. */
+export function titleMatches(title: string | null, search: string): boolean {
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const t = (title ?? '').toLowerCase();
+  return words.length > 0 && words.every((w) => t.includes(w));
+}
+
 const toCash = (units: bigint) => fromBaseUnits(units, DECIMALS);
 const meta = (pubkey: PublicKey, isWritable = false, isSigner = false): AccountMeta => ({
   pubkey,
@@ -161,9 +168,13 @@ export class World {
 
   /**
    * Unresolved markets ranked by outstanding YES tokens, read from mainnet. Needs an RPC that
-   * serves `getProgramAccounts`.
+   * serves `getProgramAccounts`. With `search`, only markets whose title contains every word of it
+   * (see `titleMatches`); titles are read 100 markets at a time until `limit` match.
    */
-  static async listMarkets(fork: Fork, { limit = 15 }: { limit?: number } = {}): Promise<MarketListing[]> {
+  static async listMarkets(
+    fork: Fork,
+    { limit = 15, search }: { limit?: number; search?: string } = {},
+  ): Promise<MarketListing[]> {
     const accounts = await fork.query((rpc) =>
       rpc.getProgramAccounts(PROGRAM_ID, {
         dataSlice: { offset: 0, length: MARKET.resolvedAt + 8 },
@@ -185,16 +196,19 @@ export class World {
         listings.push({ market: pubkey, title: null, yesMint, yesSupply: toCash(supply.readBigUInt64LE(0)) });
       });
     }
-    const top = listings.sort((a, b) => b.yesSupply - a.yesSupply).slice(0, limit);
-    for (let i = 0; i < top.length; i += 100) {
-      const batch = top.slice(i, i + 100);
+    listings.sort((a, b) => b.yesSupply - a.yesSupply);
+    const ranked = search === undefined ? listings.slice(0, limit) : listings;
+    const found: MarketListing[] = [];
+    for (let i = 0; i < ranked.length && found.length < limit; i += 100) {
+      const batch = ranked.slice(i, i + 100);
       const mints = await fork.query((rpc) => rpc.getMultipleAccountsInfo(batch.map((l) => l.yesMint)));
       batch.forEach((l, j) => {
         const data = mints[j]?.data;
         l.title = data ? readTokenMetadataName(data) : null;
+        if (search === undefined || titleMatches(l.title, search)) found.push(l);
       });
     }
-    return top;
+    return found.slice(0, limit);
   }
 
   /** A simulated standalone resolve is refused with `MarketIsGroupMember` for markets in a group. */

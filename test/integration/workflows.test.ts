@@ -257,6 +257,12 @@ describe('CLI errors', () => {
     expect(io.err.join('\n')).toMatch(/--create-cash-accounts needs --settle/);
   });
 
+  it('exits 2 on world markets --search without a word', async () => {
+    const io = capture();
+    expect(await main(['world', 'markets', '--search', ' '], io)).toBe(2);
+    expect(io.err.join('\n')).toMatch(/expected at least one word/);
+  });
+
   it('exits 2 unless run gets exactly one of a file or --inline', async () => {
     for (const argv of [['run'], ['run', 'a.json', '--inline', '{}']]) {
       const io = capture();

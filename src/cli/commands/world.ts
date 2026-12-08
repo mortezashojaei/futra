@@ -11,20 +11,25 @@ export function registerWorld(program: Command, cli: CliContext): void {
     .command('markets')
     .description('live markets with the most outstanding YES tokens (needs getProgramAccounts)')
     .option('-n, --limit <count>', 'how many', parseCount, 15)
+    .option('-s, --search <words>', 'only markets whose title contains every word (any case)', parseSearch)
     .option('--settle', 'also settle each market both ways on the fork and report refused payouts')
     .option(
       '--create-cash-accounts',
       'with --settle: create the missing CASH account of each refused winner and pay again',
     );
-  markets.action(async (options: { limit: number; settle?: boolean; createCashAccounts?: boolean }) => {
+  markets.action(async (options: MarketsOptions) => {
     if (options.createCashAccounts && !options.settle) {
       markets.error('error: --create-cash-accounts needs --settle');
     }
     const createCashAccounts = options.createCashAccounts === true;
     const fork = await cli.fork();
-    const listings = await World.listMarkets(fork, { limit: options.limit });
+    const listings = await World.listMarkets(fork, { limit: options.limit, search: options.search });
+    if (listings.length === 0 && options.search !== undefined) {
+      cli.note(`no open market's title contains every word of "${options.search}"`);
+    }
     if (!options.settle) {
       cli.output(listings, () => {
+        if (listings.length === 0) return;
         cli.print(
           table(listings, [
             { header: 'MARKET', value: (l) => l.market.toBase58() },
@@ -50,6 +55,7 @@ export function registerWorld(program: Command, cli: CliContext): void {
       }
     }
     cli.output({ slot: fork.forkSlot, markets: rows }, () => {
+      if (rows.length === 0) return;
       cli.print(
         table(rows, [
           { header: 'MARKET', value: (r) => r.market.toBase58() },
@@ -258,6 +264,18 @@ function refusalTable(r: SettlementReport): string {
     { header: `${r.outcome} TOKENS`, value: (f) => formatNumber(f.amount, 6), align: 'right' },
     { header: 'PROGRAM ERROR', value: (f) => f.reason },
   ]);
+}
+
+interface MarketsOptions {
+  limit: number;
+  search?: string;
+  settle?: boolean;
+  createCashAccounts?: boolean;
+}
+
+function parseSearch(value: string): string {
+  if (!/\S/.test(value)) throw new InvalidArgumentError('expected at least one word');
+  return value;
 }
 
 function parseCount(value: string): number {

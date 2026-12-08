@@ -7,5 +7,6 @@ export {
   type OutcomeSide,
   type Redemption,
   type SettlementReport,
+  titleMatches,
   World,
 } from './world.js';

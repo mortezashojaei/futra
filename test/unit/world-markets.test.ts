@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { describeOutcome, summarizeSettlement } from '../../src/cli/commands/world.js';
-import type { SettlementReport } from '../../src/index.js';
+import { type SettlementReport, titleMatches } from '../../src/index.js';
 
 const report = (overrides: Partial<SettlementReport>): SettlementReport => ({
   market: 'm',
@@ -52,5 +52,15 @@ describe('world markets --settle rows', () => {
     expect(describeOutcome(summarizeSettlement(report({ resolved: false, resolveError: 'MarketIsGroupMember' })))).toBe(
       'resolve refused: MarketIsGroupMember',
     );
+  });
+});
+
+describe('titleMatches', () => {
+  it('needs every word of the search somewhere in the title, ignoring case', () => {
+    expect(titleMatches('Max Verstappen wins DC26', 'verstappen')).toBe(true);
+    expect(titleMatches('Max Verstappen wins DC26', '  dc26   MAX ')).toBe(true);
+    expect(titleMatches('Max Verstappen wins DC26', 'verstappen albon')).toBe(false);
+    expect(titleMatches(null, 'btc')).toBe(false);
+    expect(titleMatches('BTC Up', '   ')).toBe(false);
   });
 });
