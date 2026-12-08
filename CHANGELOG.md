@@ -7,6 +7,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `futra world markets --settle`: settles each listed market YES and NO on the fork and reports,
+  per outcome, the wallets and CASH the program refuses to pay. On the 10 largest live markets at
+  slot 478880559 it refuses winners in 9 if YES wins (158 wallets, 8,247.40 CASH). The MCP
+  `world_markets` tool takes `settle`.
 - `futra perps recent` and `JupiterPerps.fetchRecentPositions()`: open positions found in the JLP
   pool's latest transactions, with the program's liquidation prices. Needs no `getProgramAccounts`,
   so it runs on the public endpoint.

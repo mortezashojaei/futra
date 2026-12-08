@@ -120,6 +120,32 @@ $ futra world settle HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz --outcome YES 
   ...
 ```
 
+`world markets --settle` runs the same check on every listed market, YES and NO each from the
+live state, about 4 seconds per market:
+
+```
+$ futra world markets -n 10 --settle
+  MARKET                                         YES SUPPLY   IF YES WINS                        IF NO WINS
+  HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz    16,930.04   76 wallets refused 3,865.55 CASH   no wallet winners
+  DUrcsasbw3PqDhTSf7oLjDJYiMdn1p3LyMeWKCY9fQKF    12,399.58   30 wallets refused 1,827.14 CASH   no wallet winners
+  FiBLuQ1rDZ85t9TCUne1Tv12qQonTrLRAx71uPq1UGQU    11,110.59   6 wallets refused 190.96 CASH      no wallet winners
+  4QcPgq6bjN5kQcvDNSzpdPUepG8ZCyGZ6vM1W5NbmYFx    10,754.10   8 wallets refused 582.55 CASH      no wallet winners
+  BhiSbf98jTCRbswe3aYfacUEapdfsVeMhNTajjMtqQfc    10,500.46   13 wallets refused 240.30 CASH     1 wallet refused 0.30 CASH
+  2GFfEN4ejf26RPJSGKSqbMarpKuis2YmvPkbHdYxKSQM    10,421.40   all 15 wallets paid                no wallet winners
+  FAGbCPhaif2mRSsMkKKS7cSR9aDoSki1kR4iiSBmostM     8,824.00   3 wallets refused 145.22 CASH      all 2 wallets paid
+  56C2ECq9bfq6wJz78zvJEn3LLaRkYfafubbZYrhnp6n6     6,543.34   7 wallets refused 905.71 CASH      no wallet winners
+  AD5gocY83tyHAJuDW19yHuYLYXF6w1T6aDuWrnqPybzL     6,001.55   8 wallets refused 404.49 CASH      no wallet winners
+  475kwp2bAsbwg3RrmSJUJVuHxsbvmb43umfkzWAxtZXh     5,878.46   7 wallets refused 85.46 CASH       no wallet winners
+
+if YES wins: the program refuses winners in 9 of 10 markets, 158 wallets and 8,247.40 CASH in all
+if NO wins: the program refuses winners in 1 of 10 markets, 1 wallet and 0.30 CASH in all
+slot 478880559
+each market resolved and paid out on the local fork only; `world settle <market> --refused` names the wallets
+```
+
+`no wallet winners` means every winning token is held by a program account, such as World's
+market maker, which the operator does not push payouts to.
+
 ## Install
 
 ```bash
@@ -147,6 +173,7 @@ futra perps positions <wallet>               # all of a wallet's positions, with
 futra perps recent -t 100 --sort distance    # closest to liquidation first (also: --sort fees, size)
 
 futra world markets -n 10                    # live markets by outstanding YES tokens
+futra world markets -n 10 --settle           # ... each settled YES and NO: wallets the program refuses to pay
 futra world market <address>                 # state, group, holders
 futra world settle <address>                 # resolve YES and NO in turn, push every payout
 futra world settle <address> --refused       # also list each wallet the program refuses to pay
@@ -193,7 +220,7 @@ Other clients take the same command: `{ "command": "npx", "args": ["futra", "mcp
 | `perps_recent` | `perps recent` (`transactions`, `sort`, `all`) |
 | `perps_position` | `perps position` (`address`, `after`) |
 | `perps_positions` | `perps positions` (`owner`, `sort`, `all`) |
-| `world_markets` | `world markets` (`limit`) |
+| `world_markets` | `world markets` (`limit`, `settle`) |
 | `world_settle` | `world settle` (`market`, `outcome`, `refused`, `createCashAccounts`) |
 | `run_scenario` | `run` (`scenario` object, or `path` to a file) |
 | `scenario_schema` | `schema` |

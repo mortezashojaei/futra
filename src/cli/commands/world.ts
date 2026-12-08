@@ -1,5 +1,6 @@
+import type { PublicKey } from '@solana/web3.js';
 import { type Command, InvalidArgumentError } from 'commander';
-import { type SettlementReport, World } from '../../protocols/world/index.js';
+import { type MarketListing, type SettlementReport, World } from '../../protocols/world/index.js';
 import type { CliContext } from '../context.js';
 import { formatNumber, table } from '../output.js';
 
@@ -10,14 +11,61 @@ export function registerWorld(program: Command, cli: CliContext): void {
     .command('markets')
     .description('live markets with the most outstanding YES tokens (needs getProgramAccounts)')
     .option('-n, --limit <count>', 'how many', parseCount, 15)
-    .action(async (options: { limit: number }) => {
-      const listings = await World.listMarkets(await cli.fork(), { limit: options.limit });
-      cli.output(listings, () => {
+    .option('--settle', 'also settle each market both ways on the fork and report refused payouts')
+    .action(async (options: { limit: number; settle?: boolean }) => {
+      const fork = await cli.fork();
+      const listings = await World.listMarkets(fork, { limit: options.limit });
+      if (!options.settle) {
+        cli.output(listings, () => {
+          cli.print(
+            table(listings, [
+              { header: 'MARKET', value: (l) => l.market.toBase58() },
+              { header: 'YES SUPPLY', value: (l) => formatNumber(l.yesSupply), align: 'right' },
+            ]),
+          );
+        });
+        return;
+      }
+      const rows: SettledListing[] = [];
+      for (const [i, l] of listings.entries()) {
+        const address = l.market.toBase58();
+        cli.note(`settling ${address} (${i + 1}/${listings.length})…`);
+        try {
+          const market = await World.load(fork, l.market);
+          await market.fetchHolders();
+          const settle = (outcome: 'YES' | 'NO') => summarizeSettlement(fork.sandbox(() => market.settle(outcome)));
+          rows.push({ ...l, group: market.group, yes: settle('YES'), no: settle('NO') });
+        } catch (error) {
+          rows.push({ ...l, error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+      cli.output({ slot: fork.forkSlot, markets: rows }, () => {
         cli.print(
-          table(listings, [
-            { header: 'MARKET', value: (l) => l.market.toBase58() },
-            { header: 'YES SUPPLY', value: (l) => formatNumber(l.yesSupply), align: 'right' },
+          table(rows, [
+            { header: 'MARKET', value: (r) => r.market.toBase58() },
+            { header: 'YES SUPPLY', value: (r) => formatNumber(r.yesSupply), align: 'right' },
+            { header: 'IF YES WINS', value: (r) => (r.error ? `failed: ${r.error}` : outcomeCell(cli, r.yes)) },
+            { header: 'IF NO WINS', value: (r) => (r.error ? '' : outcomeCell(cli, r.no)) },
           ]),
+        );
+        const settled = rows.filter((r) => !r.error);
+        cli.print('');
+        for (const side of ['yes', 'no'] as const) {
+          const refusing = settled.flatMap((r) => (r[side] && r[side].refusedWallets > 0 ? [r[side]] : []));
+          const wallets = refusing.reduce((n, s) => n + s.refusedWallets, 0);
+          const amount = refusing.reduce((n, s) => n + s.refusedAmount, 0);
+          cli.print(
+            `if ${side.toUpperCase()} wins: the program refuses winners in ${refusing.length} of ${settled.length} markets${
+              wallets > 0 ? `, ${plural(wallets, 'wallet')} and ${formatNumber(amount)} CASH in all` : ''
+            }`,
+          );
+        }
+        cli.print(cli.style('dim', `slot ${fork.forkSlot}`));
+        cli.print(
+          cli.style(
+            'dim',
+            'each market resolved and paid out on the local fork only; `world settle <market> --refused` names the wallets',
+          ),
         );
       });
     });
@@ -123,6 +171,59 @@ function describeSettlement(cli: CliContext, r: SettlementReport): string {
     );
   }
   return lines.join('\n');
+}
+
+export interface SettlementSummary {
+  resolved: boolean;
+  resolveError?: string;
+  solvent: boolean;
+  owedToWallets: number;
+  walletsPaid: number;
+  totalPaid: number;
+  refusedWallets: number;
+  refusedAmount: number;
+  refused: SettlementReport['refused'];
+}
+
+interface SettledListing extends MarketListing {
+  group?: PublicKey | null;
+  yes?: SettlementSummary;
+  no?: SettlementSummary;
+  /** Why the market could not be loaded or settled. */
+  error?: string;
+}
+
+/** A settlement report without the per-wallet lists, for one row per market. */
+export function summarizeSettlement(r: SettlementReport): SettlementSummary {
+  return {
+    resolved: r.resolved,
+    ...(r.resolveError ? { resolveError: r.resolveError } : {}),
+    solvent: r.solvent,
+    owedToWallets: r.owedToWallets,
+    walletsPaid: r.walletsPaid,
+    totalPaid: r.totalPaid,
+    refusedWallets: r.refused.reduce((n, f) => n + f.wallets, 0),
+    refusedAmount: r.refused.reduce((n, f) => n + f.amount, 0),
+    refused: r.refused,
+  };
+}
+
+export function describeOutcome(s: SettlementSummary): string {
+  if (!s.resolved) return `resolve refused: ${s.resolveError ?? 'unknown error'}`;
+  const parts = [];
+  if (!s.solvent) parts.push('UNDERCOLLATERALISED');
+  if (s.owedToWallets === 0) parts.push('no wallet winners');
+  else if (s.refusedWallets === 0) parts.push(`all ${plural(s.walletsPaid, 'wallet')} paid`);
+  else parts.push(`${plural(s.refusedWallets, 'wallet')} refused ${formatNumber(s.refusedAmount)} CASH`);
+  return parts.join(' · ');
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+function outcomeCell(cli: CliContext, s: SettlementSummary | undefined): string {
+  if (!s) return '';
+  const text = describeOutcome(s);
+  return !s.resolved || !s.solvent ? cli.style('red', text) : s.refusedWallets > 0 ? cli.style('yellow', text) : text;
 }
 
 function refusalTable(r: SettlementReport): string {

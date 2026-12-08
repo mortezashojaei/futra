@@ -78,9 +78,12 @@ export const TOOLS: Record<string, Tool> = {
   }),
   world_markets: tool({
     description:
-      'Live World prediction markets with the most outstanding YES tokens. Needs an RPC that serves getProgramAccounts.',
-    input: z.object({ limit: z.number().int().min(1).optional().describe('how many (default 15)') }),
-    argv: (a) => ['world', 'markets', ...option('-n', a.limit)],
+      'Live World prediction markets with the most outstanding YES tokens. With settle, also resolves each market YES and NO on a local fork and pushes every payout: per outcome, solvency, wallets paid, and the wallets and CASH the program refuses to pay by error (about 4 s per market). Needs an RPC that serves getProgramAccounts.',
+    input: z.object({
+      limit: z.number().int().min(1).optional().describe('how many (default 15)'),
+      settle: z.boolean().optional().describe('settle each market both ways and report refused payouts'),
+    }),
+    argv: (a) => ['world', 'markets', ...option('-n', a.limit), ...flag('--settle', a.settle)],
   }),
   world_settle: tool({
     description:
