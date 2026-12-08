@@ -1,7 +1,8 @@
 name: release
 
 # Publishes to npm when a version tag (v1.2.3) is pushed, unless that version is already on npm.
-# Needs an NPM_TOKEN secret to publish.
+# Authenticates with npm trusted publishing (this repo and release.yml registered as the package's
+# trusted publisher on npmjs.com), or with an NPM_TOKEN secret when one is set.
 on:
   push:
     tags: ["v*"]
@@ -20,6 +21,8 @@ jobs:
           node-version: 22
           cache: npm
           registry-url: https://registry.npmjs.org
+      # Trusted publishing (OIDC, no stored token) needs npm 11.5.1 or later.
+      - run: npm install -g npm@latest
       - run: npm ci
       - name: Tag matches package.json
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"

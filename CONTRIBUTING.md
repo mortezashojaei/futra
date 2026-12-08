@@ -32,6 +32,11 @@ that have no cached snapshot.
 
 ## Releasing
 
-1. Bump `version` in `package.json` and add a section to `CHANGELOG.md`.
-2. Commit, tag `vX.Y.Z`, and push the tag. The release workflow checks, builds and publishes to npm
-   with provenance.
+1. Move the `Unreleased` entries in `CHANGELOG.md` under a new `## [X.Y.Z] - YYYY-MM-DD` heading
+   and commit it (`npm version` needs a clean working tree).
+2. `npm version X.Y.Z -m "Release %s"` commits the bump and tags `vX.Y.Z`.
+3. `git push --follow-tags`. The release workflow checks, builds and publishes to npm with
+   provenance, and skips the publish if that version is already on npm.
+
+The workflow signs in to npm through trusted publishing: on npmjs.com, the package's Settings →
+Trusted Publisher names GitHub Actions, this repository and `release.yml`. No token is stored.
