@@ -5,6 +5,24 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `restore` in a scenario now rewinds the crowds along with the fork. Before, crowds kept their
+  record from after the snapshot: traders the fork no longer held were counted as entered or
+  liquidated, and the keeper skipped positions it believed already liquidated.
+- A World trader whose tokens were paid out at resolution no longer stops a later path with an
+  error, and a buy that fills nothing counts as refused.
+
+### Added
+
+- `PerpsSimulation.checkpoint()` and `WorldSimulation.checkpoint()` return a function that puts
+  the simulation's record back as it was, for use with fork snapshots.
+
+### Changed
+
+- The README is now a short introduction; the walkthroughs with full output moved to
+  [docs/GUIDE.md](docs/GUIDE.md).
+
 ## [0.3.0] - 2026-12-08
 
 ### Added

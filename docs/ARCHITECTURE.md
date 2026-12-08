@@ -114,6 +114,7 @@ if *people* do this?". It is the same machinery with more actors:
 | Clock | Ticks follow an absolute schedule | Each two-step trade takes a second of fork time; a crowd entering together must not stretch the path. |
 | Randomness | Seeded by the crowd's name (`core/random.ts`, shared with synthetic price paths) | Scenarios stay reproducible: the same file gives the same state hash. |
 | Real positions | `positions` copies mainnet positions in, by address or from recent pool transactions; the keeper watches them like crowd positions | A stress test on today's open interest, without `getProgramAccounts`. |
+| Rewinding | A simulation's own record (who entered, holds, closed or was liquidated) is saved by `checkpoint()` with each scenario `snapshot` and put back on `restore` | The fork and the people in it must rewind together, or a what-if branch starts from traders who no longer exist. `fork.sandbox` rewinds the fork only, so it suits quotes, not simulated paths. |
 
 `PerpsSimulation` and `WorldSimulation` are protocol-specific; the rules in `simulation/crowd.ts`
 (`CrowdRules`, entries, exits, paths) are pure functions both share. On World there is no keeper:

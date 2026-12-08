@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/futra/schema/scenario.schema.json",
-  "name": "Late SOL longs pile in, then a 18% crash",
+  "name": "Late SOL longs pile in, then an 18% crash",
   "description": "Three crowds trade real Jupiter Perps positions while SOL rallies 4%, crashes 18% and recovers 6%. Momentum longs enter during the rally at high leverage; dip buyers wait for an 8% fall with a stop-loss; shorts take profit at 10%. The keeper liquidates whatever the program accepts at each tick, and the pool's value is the program's own.",
   "protocol": "jupiter-perps",
   "steps": [
