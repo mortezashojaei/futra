@@ -135,6 +135,11 @@ export const TOOLS: Record<string, Tool> = {
         .boolean()
         .optional()
         .describe('create the missing CASH account of each refused winner and pay again'),
+      fixTransactions: address
+        .optional()
+        .describe(
+          'payer wallet: also return unsigned mainnet transactions (base64, v0) that create those CASH accounts, fee and rent paid by this wallet, each simulated on mainnet; implies createCashAccounts. The blockhash expires in about a minute.',
+        ),
     }),
     argv: (a) => [
       'world',
@@ -142,7 +147,8 @@ export const TOOLS: Record<string, Tool> = {
       a.market,
       ...option('--outcome', a.outcome),
       ...flag('--refused', a.refused),
-      ...flag('--create-cash-accounts', a.createCashAccounts),
+      ...flag('--create-cash-accounts', a.createCashAccounts || a.fixTransactions !== undefined),
+      ...option('--fix-transactions', a.fixTransactions),
     ],
   }),
   run_scenario: tool({

@@ -12,6 +12,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
   `<payer>`), each simulated on mainnet first; exits 1 if a simulation fails. `--json` carries them
   as `fix`. `SettlementReport.cashAccounts` lists the accounts created;
   `createCashAccountInstruction()` is exported.
+- MCP `world_settle` takes `fixTransactions` (the payer wallet): the same unsigned, simulated
+  transactions in the tool result; it implies `createCashAccounts`. A failed simulation makes the
+  call a tool error whose text is the JSON report.
 - `--alert` on `futra world settle` and `world markets --settle`: exit code 3 when the program would
   leave a wallet winner unpaid (resolve refused, vault short, or a payout refused; for `markets`,
   also a market that could not be settled). The outcomes or markets are named on stderr and in

@@ -358,7 +358,7 @@ Other clients take the same command: `{ "command": "npx", "args": ["futra", "mcp
 | `perps_position` | `perps position` (`address`, `after`, `prices`) |
 | `perps_positions` | `perps positions` (`owner`, `sort`, `all`, `prices`) |
 | `world_markets` | `world markets` (`limit`, `search`, `settle`, `createCashAccounts`) |
-| `world_settle` | `world settle` (`market`, `outcome`, `refused`, `createCashAccounts`) |
+| `world_settle` | `world settle` (`market`, `outcome`, `refused`, `createCashAccounts`, `fixTransactions` payer) |
 | `run_scenario` | `run` (`scenario` object, or `path` to a file) |
 | `scenario_schema` | `schema` |
 
