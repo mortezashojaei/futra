@@ -55,6 +55,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Piping output into a reader that stops early (`futra perps recent | head`) ends with exit code 0
+  instead of an unhandled EPIPE stack trace.
+
 - `futra perps position` with a wallet address printed "Invalid account discriminator". It now says
   the address is a wallet and gives the `futra perps positions` command for it; any other account
   that is not a JLP position, or one missing on mainnet, gets its own message

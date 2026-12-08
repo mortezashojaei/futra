@@ -16,6 +16,20 @@ export function processIo(): Io {
   };
 }
 
+/**
+ * When the reader of stdout goes away (`futra ... | head`), stop quietly with
+ * exit code 0 instead of crashing on an unhandled EPIPE. Other errors rethrow.
+ */
+export function exitQuietlyOnEpipe(
+  stream: Pick<NodeJS.EventEmitter, 'on'>,
+  exit: (code: number) => void = (code) => process.exit(code),
+): void {
+  stream.on('error', (error: NodeJS.ErrnoException) => {
+    if (error.code === 'EPIPE') exit(0);
+    else throw error;
+  });
+}
+
 type Style = 'bold' | 'dim' | 'green' | 'red' | 'yellow' | 'cyan';
 const CODES: Record<Style, [number, number]> = {
   bold: [1, 22],
