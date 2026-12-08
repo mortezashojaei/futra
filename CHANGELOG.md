@@ -12,12 +12,17 @@ and the project uses [Semantic Versioning](https://semver.org/).
   so it runs on the public endpoint.
 - `futra world settle --refused` and `SettlementReport.refusals`: each wallet the program refuses
   to pay, with its amount and the program's error. `--json` output includes the list.
+- `futra world settle --create-cash-accounts` and `settle(outcome, { createCashAccounts })`: create
+  each payout receiver's missing CASH account before its payout. On market `HcibqECN…` the program
+  then pays all 302 winning wallets instead of 226.
 
 ### Fixed
 
 - The README and research notes said refused World payouts came from wallets that could not pay
   token-account rent. Wallet SOL balances do not support that: some paid wallets hold no SOL and
-  one refused wallet holds 0.62 SOL. The notes now state only what was observed.
+  one refused wallet holds 0.62 SOL. The README and research notes now give the verified cause: the
+  program funds a missing CASH account from the closed outcome account's rent, and refuses when that
+  account holds too little, cannot be closed, or would leave the wallet below rent exemption.
 
 ## [0.1.0] - 2026-12-07
 

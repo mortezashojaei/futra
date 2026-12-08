@@ -56,10 +56,30 @@ if YES wins
   refused     10 wallets, 569.63 CASH: InsufficientFundsForRent
 ```
 
-Every refusal above is the production program's own error. None of the 76 refused wallets had a
-CASH token account before settlement, so each payout had to create one, and the program refused
-while doing it. Creating the account is not enough to explain it: 68 paid wallets had no CASH account
-either. `--refused` names the wallets, so they can be checked one by one:
+Every refusal above is the production program's own error, and all 76 have one cause. The payout
+goes to a CASH token account; when the receiver has none, the program closes the user's outcome
+token account and must fund the new CASH account (175 bytes, 0.00153924 SOL rent) from the rent it
+recovers. It refuses when it cannot:
+
+| Program error | Wallets | Why |
+| --- | --- | --- |
+| `InsufficientLamportsForSettlementAta` | 59 | the outcome account holds 0.00151384 SOL, the rent minimum for its own 170 bytes: 0.0000254 SOL short |
+| `CouldNotInitPayoutReceiverSettlementAta` | 7 | the outcome account's close authority is not the market, so the program cannot close it |
+| `InsufficientFundsForRent` | 10 | the wallet holds 0 SOL and the rent left over is below what a wallet account must hold |
+
+The rule predicts the program's verdict for all 302 winning wallets (an integration test checks
+it). `--refused` names the wallets. `--create-cash-accounts` creates every missing CASH account
+before the payouts, and then the program pays everyone:
+
+```
+$ futra world settle HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz --outcome YES --create-cash-accounts
+if YES wins
+  collateral  vault 16,930.64 CASH for 16,930.04 winning tokens → solvent
+  payouts     302 wallets paid 16,930.04 of 16,930.04 CASH owed
+  accounts    created 144 missing CASH accounts first, 0.22165056 SOL rent
+```
+
+Only the 76 refused wallets need it: 0.11698224 SOL of rent to pay out 3,865.56 CASH.
 
 ```
 $ futra world settle HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz --outcome YES --refused
@@ -99,6 +119,7 @@ futra world markets -n 10                    # live markets by outstanding YES t
 futra world market <address>                 # state, group, holders
 futra world settle <address>                 # resolve YES and NO in turn, push every payout
 futra world settle <address> --refused       # also list each wallet the program refuses to pay
+futra world settle <address> --create-cash-accounts  # create missing CASH accounts first, then settle
 
 futra snapshot perps -o jlp.fsnap            # freeze live state, program bytes included
 futra snapshot world <address> -o world.fsnap

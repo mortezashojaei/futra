@@ -220,9 +220,30 @@ covers all 16,930.04 winning tokens. The program refused 76 wallets (3,865.56 CA
 `InsufficientLamportsForSettlementAta` (59), `InsufficientFundsForRent` (10) and
 `CouldNotInitPayoutReceiverSettlementAta` (7). Rechecked at slot 478,812,976 with the same
 totals: none of the 76 refused wallets had a CASH token account before settlement, while 68 paid
-wallets had none either and the program created it. Wallet SOL does not separate the two groups:
-16 paid wallets hold 0 SOL and one refused wallet holds 0.62 SOL. The exact condition behind
-the three errors is not yet identified. 274 of those holders have no user-settings
+wallets had none either and the program created it. Wallet SOL alone does not separate the two groups
+(16 paid wallets hold 0 SOL; one refused wallet holds 0.62 SOL).
+
+**Cause of the refusals (fork of slot 478,812,976, rent 5,080 lamports per byte; the fix
+below was rerun live at slot 478,821,470).** Without a CASH account at the receiver, `redeem_outcome_for_user`
+closes the user's outcome token account and funds the new CASH account (Token-2022 with the CASH
+mint's extensions: 175 bytes, 1,539,240 lamports) from the recovered rent, then sends the rest to
+the wallet. The program logs name the first two checks:
+
+- `InsufficientLamportsForSettlementAta` (6020, `redeem_outcome_for_user.rs:234`): "Recovered rent
+  from closing the outcome account does not cover the settlement ATA rent." All 59 outcome
+  accounts hold exactly 1,513,840 lamports, the minimum for their 170 bytes; the 68 wallets the program
+  paid by creating the account had 1,539,240 to 2,108,880.
+- `CouldNotInitPayoutReceiverSettlementAta` (6016, line 189): "payout_receiver_settlement_ata does
+  not exist and cannot be created without closing the outcome account." In all 7 cases the outcome
+  account's close authority is the wallet, not the market.
+- `InsufficientFundsForRent` is the runtime's, not the program's: the 10 wallets hold 0 lamports and
+  the leftover (348k to 570k lamports) would leave them below the 650,240-lamport minimum for an
+  account.
+
+This rule reproduces the program's verdict for all 302 winning wallets
+(`test/integration/world.test.ts`). Creating the receivers' CASH accounts before settlement makes
+the program pay all 302 (`futra world settle --create-cash-accounts`); for the 76 refused wallets
+that is 1,539,240 lamports each, 0.11698224 SOL in total. 274 of those holders have no user-settings
 account; the program pays them without one (no settings were created). If NO wins, the whole NO
 side is held by the market maker, which World does not push.
 

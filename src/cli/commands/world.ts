@@ -58,25 +58,34 @@ export function registerWorld(program: Command, cli: CliContext): void {
     .argument('<address>', 'market account')
     .option('--outcome <outcome>', 'YES, NO or both', parseOutcome, 'both')
     .option('--refused', 'list each wallet the program refuses to pay')
-    .action(async (address: string, options: { outcome: 'YES' | 'NO' | 'both'; refused?: boolean }) => {
-      const market = await loadWithHolders(cli, address);
-      const outcomes = options.outcome === 'both' ? (['YES', 'NO'] as const) : [options.outcome];
-      const reports = outcomes.map((outcome) => market.fork.sandbox(() => market.settle(outcome)));
-      cli.output({ slot: market.fork.forkSlot, reports }, () => {
-        const group = market.group ? ` (group ${market.group.toBase58()})` : '';
-        cli.print(`${cli.style('bold', address)}${group} · slot ${market.fork.forkSlot}`);
-        for (const r of reports) {
-          cli.print(`\n${describeSettlement(cli, r)}`);
-          if (options.refused && r.refusals.length > 0) cli.print(`\n${refusalTable(r)}`);
-        }
-        cli.print(
-          cli.style(
-            'dim',
-            `\nimpersonated only the operator ${market.state().operator.toBase58()}; nothing was written to the market`,
-          ),
+    .option('--create-cash-accounts', "create each payout receiver's missing CASH account before its payout")
+    .action(
+      async (
+        address: string,
+        options: { outcome: 'YES' | 'NO' | 'both'; refused?: boolean; createCashAccounts?: boolean },
+      ) => {
+        const market = await loadWithHolders(cli, address);
+        const outcomes = options.outcome === 'both' ? (['YES', 'NO'] as const) : [options.outcome];
+        const createCashAccounts = options.createCashAccounts === true;
+        const reports = outcomes.map((outcome) =>
+          market.fork.sandbox(() => market.settle(outcome, { createCashAccounts })),
         );
-      });
-    });
+        cli.output({ slot: market.fork.forkSlot, reports }, () => {
+          const group = market.group ? ` (group ${market.group.toBase58()})` : '';
+          cli.print(`${cli.style('bold', address)}${group} · slot ${market.fork.forkSlot}`);
+          for (const r of reports) {
+            cli.print(`\n${describeSettlement(cli, r)}`);
+            if (options.refused && r.refusals.length > 0) cli.print(`\n${refusalTable(r)}`);
+          }
+          cli.print(
+            cli.style(
+              'dim',
+              `\nimpersonated only the operator ${market.state().operator.toBase58()}; nothing was written to the market`,
+            ),
+          );
+        });
+      },
+    );
 }
 
 async function loadWithHolders(cli: CliContext, address: string): Promise<World> {
@@ -98,6 +107,11 @@ function describeSettlement(cli: CliContext, r: SettlementReport): string {
     }`,
     `  payouts     ${r.walletsPaid} wallets paid ${formatNumber(r.totalPaid)} of ${formatNumber(r.owedToWallets)} CASH owed`,
   );
+  if (r.cashAccountsCreated > 0) {
+    lines.push(
+      `  accounts    created ${r.cashAccountsCreated} missing CASH accounts first, ${formatNumber(r.cashAccountRent, 8)} SOL rent`,
+    );
+  }
   for (const f of r.refused) {
     lines.push(
       `  ${cli.style('yellow', 'refused')}     ${f.wallets} wallets, ${formatNumber(f.amount)} CASH: ${f.reason}`,

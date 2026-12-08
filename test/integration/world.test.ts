@@ -1,4 +1,5 @@
-import { Keypair, type PublicKey } from '@solana/web3.js';
+import { getAssociatedTokenAddressSync, TOKEN_2022_PROGRAM_ID, unpackAccount } from '@solana/spl-token';
+import { type AccountInfo, Keypair, LAMPORTS_PER_SOL, type PublicKey } from '@solana/web3.js';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Fork, type Snapshot, World } from '../../src/index.js';
 import { cachedSnapshot, canPrepare } from './fixtures.js';
@@ -6,6 +7,17 @@ import { cachedSnapshot, canPrepare } from './fixtures.js';
 const CACHE = '.futra/world.fsnap';
 const STANDALONE = 'test:standalone';
 const GROUPED = 'test:grouped';
+/** A CASH token account: Token-2022 with the extensions the CASH mint requires (the ATA program asks the token program). */
+const CASH_ACCOUNT_SIZE = 175;
+
+const ata = (mint: PublicKey, owner: PublicKey) =>
+  getAssociatedTokenAddressSync(mint, owner, true, TOKEN_2022_PROGRAM_ID);
+
+function toAccountInfo(fork: Fork, address: PublicKey): AccountInfo<Buffer> {
+  const account = fork.getAccount(address);
+  if (!account) throw new Error(`${address.toBase58()} is not in the fork`);
+  return { ...account, data: Buffer.from(account.data), lamports: Number(account.lamports), executable: false };
+}
 
 /** Pick one standalone and one grouped live market whose holders include wallets, with all their holders. */
 async function prepare(fork: Fork): Promise<void> {
@@ -89,6 +101,48 @@ describe.skipIf(!canPrepare(CACHE, { needsGpa: true }))('World prediction market
     for (const f of report.refusals) expect(owners.has(f.user)).toBe(true);
     const paid = new Set(report.payouts.map((p) => p.user));
     for (const f of report.refusals) expect(paid.has(f.user)).toBe(false);
+  });
+
+  it('refuses only when the payout must create the CASH account and the outcome account cannot fund it', async () => {
+    const world = await standalone();
+    const { cashMint, yesMint } = world.state();
+    const cashAccountRent = fork.rentExempt(CASH_ACCOUNT_SIZE);
+    const walletRent = fork.rentExempt(0);
+    const expected = new Map<string, string>();
+    for (const h of world.holders('YES')) {
+      if (!h.isWallet) continue;
+      const receiver = world.payoutReceiver(h.owner);
+      if (fork.getAccount(ata(cashMint, receiver))) continue;
+      const address = ata(yesMint, h.owner);
+      const outcomeAccount = unpackAccount(address, toAccountInfo(fork, address), TOKEN_2022_PROGRAM_ID);
+      const recovered = fork.getAccount(address)?.lamports ?? 0n;
+      const leftover = recovered - cashAccountRent;
+      const wallet = fork.getAccount(h.owner)?.lamports ?? 0n;
+      if (!outcomeAccount.closeAuthority?.equals(world.market)) {
+        expected.set(h.owner.toBase58(), 'CouldNotInitPayoutReceiverSettlementAta');
+      } else if (leftover < 0n) {
+        expected.set(h.owner.toBase58(), 'InsufficientLamportsForSettlementAta');
+      } else if (leftover > 0n && wallet + leftover < walletRent) {
+        expected.set(h.owner.toBase58(), 'InsufficientFundsForRent');
+      }
+    }
+    const report = world.settle('YES');
+    expect(report.refusals.length).toBeGreaterThan(0);
+    expect(new Map(report.refusals.map((f) => [f.user, f.reason]))).toEqual(expected);
+  });
+
+  it('pays every winner once the missing CASH accounts exist', async () => {
+    const world = await standalone();
+    const plain = fork.sandbox(() => world.settle('YES'));
+    const report = world.settle('YES', { createCashAccounts: true });
+    expect(report.refusals).toEqual([]);
+    expect(report.walletsPaid).toBe(plain.walletsPaid + plain.refusals.length);
+    expect(report.totalPaid).toBeCloseTo(report.owedToWallets, 4);
+    expect(report.cashAccountsCreated).toBeGreaterThanOrEqual(plain.refusals.length);
+    expect(report.cashAccountRent).toBeCloseTo(
+      (report.cashAccountsCreated * Number(fork.rentExempt(CASH_ACCOUNT_SIZE))) / LAMPORTS_PER_SOL,
+      9,
+    );
   });
 
   it('pays nothing to the losing side', async () => {

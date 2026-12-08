@@ -4,7 +4,7 @@ import {
   getAssociatedTokenAddressSync,
   TOKEN_2022_PROGRAM_ID,
 } from '@solana/spl-token';
-import { type AccountMeta, PublicKey, SystemProgram, TransactionInstruction } from '@solana/web3.js';
+import { type AccountMeta, LAMPORTS_PER_SOL, PublicKey, SystemProgram, TransactionInstruction } from '@solana/web3.js';
 import bs58 from 'bs58';
 import { type AddressLike, readPublicKey, toPublicKey } from '../../core/address.js';
 import { fromBaseUnits, toBaseUnits } from '../../core/amount.js';
@@ -92,6 +92,10 @@ export interface SettlementReport {
   refusals: { user: string; reason: string; amount: number }[];
   /** Winning wallets with no World user settings (the program pays the wallet itself). */
   walletsWithoutSettings: number;
+  /** CASH token accounts created for payout receivers before their payout (`createCashAccounts`). */
+  cashAccountsCreated: number;
+  /** SOL locked as rent in those accounts. */
+  cashAccountRent: number;
   payouts: { user: string; receiver: string; burned: number; paid: number }[];
 }
 
@@ -445,8 +449,15 @@ export class World {
    * event ends. Answers "if this outcome happened now, would every winner be paid in full?".
    * Uses the holders in the fork (see `fetchHolders`). Leaves the fork settled; wrap the call in
    * `fork.sandbox` to compare outcomes from the same state.
+   *
+   * With `createCashAccounts`, a receiver without a CASH token account gets one first (rent paid
+   * by the fork's payer, synthetic): the program then never has to fund it from the closed outcome
+   * account, which is what each of its refusals is about.
    */
-  settle(outcome: OutcomeSide): SettlementReport {
+  settle(
+    outcome: OutcomeSide,
+    { createCashAccounts = false }: { createCashAccounts?: boolean } = {},
+  ): SettlementReport {
     const before = this.state();
     const holders = this.holders(outcome);
     const resolution = this.resolve(outcome);
@@ -466,6 +477,8 @@ export class World {
       refused: [],
       refusals: [],
       walletsWithoutSettings: 0,
+      cashAccountsCreated: 0,
+      cashAccountRent: 0,
       payouts: [],
     };
     // Totals are kept in base units so sums are exact.
@@ -473,6 +486,7 @@ export class World {
     let owed = 0n;
     let programs = 0n;
     let paid = 0n;
+    let rent = 0n;
     const refused = new Map<string, { wallets: number; amount: bigint }>();
     for (const holder of holders) {
       if (!holder.isWallet) {
@@ -482,6 +496,13 @@ export class World {
       owed += units(holder.amount);
       if (!this.hasUserSettings(holder.owner)) report.walletsWithoutSettings++;
       if (!resolution.ok) continue;
+      if (createCashAccounts) {
+        const created = this.#createCashAccount(this.payoutReceiver(holder.owner), before.cashMint);
+        if (created > 0n) {
+          report.cashAccountsCreated++;
+          rent += created;
+        }
+      }
       const r = this.redeem(holder.owner);
       if (r.result?.ok) {
         report.walletsPaid++;
@@ -508,9 +529,27 @@ export class World {
       .map(([reason, v]) => ({ reason, wallets: v.wallets, amount: toCash(v.amount) }))
       .sort((a, b) => b.amount - a.amount);
     report.refusals.sort((a, b) => b.amount - a.amount);
+    report.cashAccountRent = Number(rent) / LAMPORTS_PER_SOL;
     report.vaultAfter = this.state().vaultCash;
     report.solvent = units(report.vaultBefore) >= owed + programs;
     return report;
+  }
+
+  /** Create `owner`'s CASH token account if it is missing. Returns the rent it holds, 0n if it existed. */
+  #createCashAccount(owner: PublicKey, cashMint: PublicKey): bigint {
+    const address = ata(cashMint, owner);
+    if (this.fork.getAccount(address)) return 0n;
+    this.fork.send([
+      createAssociatedTokenAccountIdempotentInstruction(
+        this.fork.payer.publicKey,
+        address,
+        owner,
+        cashMint,
+        TOKEN_2022_PROGRAM_ID,
+        ASSOCIATED_TOKEN_PROGRAM_ID,
+      ),
+    ]);
+    return this.fork.getAccount(address)?.lamports ?? 0n;
   }
 
   #createUserSettings(user: PublicKey): void {
