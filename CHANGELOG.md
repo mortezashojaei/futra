@@ -23,7 +23,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - `futra perps recent` and `perps positions` show a `FEES LIQUIDATE IN` column, and their `--json`
   rows carry `liquidatableByFeesIn` (seconds, or null beyond 30 days).
 - `futra mcp`: a Model Context Protocol server on stdio. Its tools run the perps, world, `run` and
-  `schema` commands with `--json`, so agents can call them.
+  `schema` commands with `--json`, so agents can call them. `run_scenario` takes the scenario
+  object itself, so an agent can run a scenario it wrote without a file.
+- `futra run --inline <json>`: the scenario as a JSON string instead of a file.
 
 ### Fixed
 

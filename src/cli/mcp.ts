@@ -108,11 +108,16 @@ export const TOOLS: Record<string, Tool> = {
   }),
   run_scenario: tool({
     description:
-      'Run a Futra scenario file (JSON, see scenario_schema) against the original programs and return every step result, recorded values and the state hash.',
-    input: z.object({
-      path: z.string().min(1).describe('scenario file path, relative to the server working directory'),
-    }),
-    argv: (a) => ['run', a.path],
+      'Run a Futra scenario (JSON, see scenario_schema) against the original programs and return every step result, recorded values and the state hash. Give either `scenario` or `path`.',
+    input: z
+      .object({
+        scenario: z.record(z.string(), z.unknown()).optional().describe('the scenario itself'),
+        path: z.string().min(1).optional().describe('scenario file path, relative to the server working directory'),
+      })
+      .refine((a) => (a.scenario === undefined) !== (a.path === undefined), {
+        message: 'give either scenario or path',
+      }),
+    argv: (a) => (a.scenario ? ['run', '--inline', JSON.stringify(a.scenario)] : ['run', a.path ?? '']),
   }),
   scenario_schema: tool({
     description: 'The JSON Schema that scenario files are validated against.',

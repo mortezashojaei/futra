@@ -84,6 +84,22 @@ describe.skipIf(!canPrepare(JLP))('scenarios and backtests on Jupiter Perps', ()
     expect(report.values.day30).toBeGreaterThan(report.values.day0);
   });
 
+  it('MCP: runs an inline scenario', async () => {
+    const mcp = new McpServer(main, ['--snapshot', JLP]);
+    const response = (await mcp.handle(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'run_scenario', arguments: { scenario: example('borrow-fees-over-time') } },
+      }),
+    )) as { result: { content: { text: string }[]; isError?: boolean } };
+    expect(response.result.isError).toBeUndefined();
+    const report = JSON.parse(response.result.content[0]?.text ?? '');
+    expect(report.passed).toBe(true);
+    expect(report.values.day30).toBeGreaterThan(report.values.day0);
+  });
+
   it('CLI: reports when borrow fees alone make a position liquidatable', async () => {
     const fork = Fork.fromSnapshot(base);
     const perps = await JupiterPerps.load(fork);
@@ -146,6 +162,20 @@ describe('CLI errors', () => {
     const io = capture();
     expect(await main(['run', 'package.json'], io)).toBe(1);
     expect(io.err.join('\n')).toMatch(/invalid scenario:\n {2}- protocol: /);
+  });
+
+  it('exits 2 unless run gets exactly one of a file or --inline', async () => {
+    for (const argv of [['run'], ['run', 'a.json', '--inline', '{}']]) {
+      const io = capture();
+      expect(await main(argv, io)).toBe(2);
+      expect(io.err.join('\n')).toMatch(/give a scenario file or --inline <json>, not both/);
+    }
+  });
+
+  it('exits 1 when --inline is not JSON', async () => {
+    const io = capture();
+    expect(await main(['run', '--inline', '{nope'], io)).toBe(1);
+    expect(io.err.join('\n')).toMatch(/--inline is not valid JSON/);
   });
 
   it('prints the scenario JSON Schema', async () => {

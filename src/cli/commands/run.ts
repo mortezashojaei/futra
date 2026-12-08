@@ -7,30 +7,34 @@ import type { CliContext } from '../context.js';
 import { toJson } from '../output.js';
 
 export function registerRun(program: Command, cli: CliContext): void {
-  program
+  const run = program
     .command('run')
     .description('run a JSON scenario against the fork; exits 1 if any step fails')
-    .argument('<scenario>', 'scenario file (.json)')
-    .option('--save <file>', 'save the final state as a snapshot')
-    .action(async (file: string, options: { save?: string }) => {
-      const scenario = await readJson(file);
-      const fork = await cli.fork();
-      const report = await runScenario(scenario, fork, {
-        onStep: cli.options.json ? undefined : (s) => cli.print(line(cli, s)),
-      });
-      if (options.save) await fork.save(options.save);
-      cli.output(report, () => {
-        const verdict = report.passed ? cli.style('green', 'PASS') : cli.style('red', 'FAIL');
-        cli.print(`\n${verdict}  ${report.name}`);
-        cli.print(cli.style('dim', `fork slot ${report.forkSlot} · state ${report.stateHash.slice(0, 16)}`));
-        const synthetic = report.synthetic.map((s) => `${s.kind} ×${s.writes}`).join(', ');
-        if (synthetic) cli.print(cli.style('dim', `synthetic inputs: ${synthetic}`));
-        const impersonated = report.impersonations.map((i) => `${i.address} ×${i.transactions}`).join(', ');
-        if (impersonated) cli.print(cli.style('dim', `impersonated: ${impersonated}`));
-        if (options.save) cli.print(cli.style('dim', `saved ${options.save}`));
-      });
-      if (!report.passed) cli.exitCode = 1;
+    .argument('[scenario]', 'scenario file (.json)')
+    .option('--inline <json>', 'the scenario as a JSON string instead of a file')
+    .option('--save <file>', 'save the final state as a snapshot');
+  run.action(async (file: string | undefined, options: { inline?: string; save?: string }) => {
+    if ((file === undefined) === (options.inline === undefined)) {
+      run.error('error: give a scenario file or --inline <json>, not both');
+    }
+    const scenario = file === undefined ? parseJson(options.inline ?? '', '--inline') : await readJson(file);
+    const fork = await cli.fork();
+    const report = await runScenario(scenario, fork, {
+      onStep: cli.options.json ? undefined : (s) => cli.print(line(cli, s)),
     });
+    if (options.save) await fork.save(options.save);
+    cli.output(report, () => {
+      const verdict = report.passed ? cli.style('green', 'PASS') : cli.style('red', 'FAIL');
+      cli.print(`\n${verdict}  ${report.name}`);
+      cli.print(cli.style('dim', `fork slot ${report.forkSlot} · state ${report.stateHash.slice(0, 16)}`));
+      const synthetic = report.synthetic.map((s) => `${s.kind} ×${s.writes}`).join(', ');
+      if (synthetic) cli.print(cli.style('dim', `synthetic inputs: ${synthetic}`));
+      const impersonated = report.impersonations.map((i) => `${i.address} ×${i.transactions}`).join(', ');
+      if (impersonated) cli.print(cli.style('dim', `impersonated: ${impersonated}`));
+      if (options.save) cli.print(cli.style('dim', `saved ${options.save}`));
+    });
+    if (!report.passed) cli.exitCode = 1;
+  });
 
   program
     .command('schema')
@@ -54,10 +58,13 @@ function round(_: string, value: unknown): unknown {
 }
 
 async function readJson(file: string): Promise<unknown> {
-  const text = await readFile(file, 'utf8');
+  return parseJson(await readFile(file, 'utf8'), file);
+}
+
+function parseJson(text: string, source: string): unknown {
   try {
     return JSON.parse(text);
   } catch (cause) {
-    throw new FutraError(`${file} is not valid JSON`, { cause });
+    throw new FutraError(`${source} is not valid JSON`, { cause });
   }
 }

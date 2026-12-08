@@ -155,6 +155,7 @@ futra world settle <address> --create-cash-accounts  # create missing CASH accou
 futra snapshot perps -o jlp.fsnap            # freeze live state, program bytes included
 futra snapshot world <address> -o world.fsnap
 futra --snapshot jlp.fsnap run examples/scenarios/squeeze-liquidation.json
+futra run --inline '<scenario JSON>'           # the scenario as a string instead of a file
 futra --snapshot jlp.fsnap backtest examples/strategies/sma-crossover.mjs --bars 336
 futra schema                                 # JSON Schema for scenario files
 futra mcp                                    # the commands above as MCP tools on stdio, for agents
@@ -194,7 +195,7 @@ Other clients take the same command: `{ "command": "npx", "args": ["futra", "mcp
 | `perps_positions` | `perps positions` (`owner`, `sort`, `all`) |
 | `world_markets` | `world markets` (`limit`) |
 | `world_settle` | `world settle` (`market`, `outcome`, `refused`, `createCashAccounts`) |
-| `run_scenario` | `run` (`path`) |
+| `run_scenario` | `run` (`scenario` object, or `path` to a file) |
 | `scenario_schema` | `schema` |
 
 A `perps_position` call with `{ "address": "4iEcCF3vxEfRTE1WhH2dUwt7mLBUPeDYCJbtS8eUqvWT", "after": "3d" }`

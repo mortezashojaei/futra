@@ -83,6 +83,20 @@ describe('futra mcp', () => {
     });
   });
 
+  it('passes an inline scenario to run --inline and requires exactly one of scenario or path', async () => {
+    const { request, calls } = server();
+    const scenario = { name: 'x', protocol: 'jupiter-perps', steps: [] };
+    await request('tools/call', { name: 'run_scenario', arguments: { scenario } });
+    expect(calls[0]?.slice(3)).toEqual(['run', '--inline', JSON.stringify(scenario)]);
+    await request('tools/call', { name: 'run_scenario', arguments: { path: 'a.json' } });
+    expect(calls[1]?.slice(3)).toEqual(['run', 'a.json']);
+    for (const args of [{}, { scenario, path: 'a.json' }]) {
+      const response = await request('tools/call', { name: 'run_scenario', arguments: args });
+      expect(response.result.isError).toBe(true);
+    }
+    expect(calls).toHaveLength(2);
+  });
+
   it('answers protocol errors and ignores notifications', async () => {
     const { mcp, request } = server();
     expect((await request('tools/call', { name: 'nope' })).error.code).toBe(-32602);
