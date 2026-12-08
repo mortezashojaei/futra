@@ -3,6 +3,10 @@ import { type Command, InvalidArgumentError } from 'commander';
 import { type MarketListing, type SettlementReport, World } from '../../protocols/world/index.js';
 import { type CliContext, parseAddress } from '../context.js';
 import { formatNumber, table } from '../output.js';
+import { ALERT_EXIT_CODE } from './perps.js';
+
+const ALERT_HELP =
+  'exit 3 if the program would leave a winner unpaid (resolve refused, vault short, or a payout refused)';
 
 export function registerWorld(program: Command, cli: CliContext): void {
   const world = program.command('world').description('World (world.xyz) prediction markets, original program');
@@ -16,10 +20,14 @@ export function registerWorld(program: Command, cli: CliContext): void {
     .option(
       '--create-cash-accounts',
       'with --settle: create the missing CASH account of each refused winner and pay again',
-    );
+    )
+    .option('--alert', `with --settle: ${ALERT_HELP}, or a market could not be settled`);
   markets.action(async (options: MarketsOptions) => {
     if (options.createCashAccounts && !options.settle) {
       markets.error('error: --create-cash-accounts needs --settle');
+    }
+    if (options.alert && !options.settle) {
+      markets.error('error: --alert needs --settle');
     }
     const createCashAccounts = options.createCashAccounts === true;
     const fork = await cli.fork();
@@ -54,7 +62,15 @@ export function registerWorld(program: Command, cli: CliContext): void {
         rows.push({ ...l, error: error instanceof Error ? error.message : String(error) });
       }
     }
-    cli.output({ slot: fork.forkSlot, markets: rows }, () => {
+    const alert = options.alert
+      ? {
+          markets: rows
+            .filter((r) => r.error !== undefined || [r.yes, r.no].some((s) => s && leavesWinnersUnpaid(s)))
+            .map((r) => r.market.toBase58()),
+        }
+      : undefined;
+    if (alert && alert.markets.length > 0) cli.exitCode = ALERT_EXIT_CODE;
+    cli.output({ slot: fork.forkSlot, markets: rows, ...(alert ? { alert } : {}) }, () => {
       if (rows.length === 0) return;
       cli.print(
         table(rows, [
@@ -92,6 +108,14 @@ export function registerWorld(program: Command, cli: CliContext): void {
         ),
       );
     });
+    if (alert && !cli.options.json) {
+      const n = alert.markets.length;
+      if (n === 0) cli.note('\nno market leaves a winner unpaid');
+      else
+        cli.io.stderr(
+          `\nalert: ${plural(n, 'market')} would leave winners unpaid or could not be settled: ${alert.markets.join(', ')}`,
+        );
+    }
   });
 
   world
@@ -132,10 +156,11 @@ export function registerWorld(program: Command, cli: CliContext): void {
     .option('--outcome <outcome>', 'YES, NO or both', parseOutcome, 'both')
     .option('--refused', 'list each wallet the program refuses to pay')
     .option('--create-cash-accounts', 'create the missing CASH account of each refused winner and pay again')
+    .option('--alert', ALERT_HELP)
     .action(
       async (
         address: string,
-        options: { outcome: 'YES' | 'NO' | 'both'; refused?: boolean; createCashAccounts?: boolean },
+        options: { outcome: 'YES' | 'NO' | 'both'; refused?: boolean; createCashAccounts?: boolean; alert?: boolean },
       ) => {
         const market = await loadWithHolders(cli, address);
         const outcomes = options.outcome === 'both' ? (['YES', 'NO'] as const) : [options.outcome];
@@ -144,7 +169,11 @@ export function registerWorld(program: Command, cli: CliContext): void {
           market.fork.sandbox(() => market.settle(outcome, { createCashAccounts })),
         );
         const { title } = market.state();
-        cli.output({ slot: market.fork.forkSlot, title, reports }, () => {
+        const alert = options.alert
+          ? { outcomes: reports.filter((r) => leavesWinnersUnpaid(summarizeSettlement(r))).map((r) => r.outcome) }
+          : undefined;
+        if (alert && alert.outcomes.length > 0) cli.exitCode = ALERT_EXIT_CODE;
+        cli.output({ slot: market.fork.forkSlot, title, reports, ...(alert ? { alert } : {}) }, () => {
           const group = market.group ? ` (group ${market.group.toBase58()})` : '';
           if (title) cli.print(cli.style('bold', title));
           cli.print(`${cli.style('bold', address)}${group} · slot ${market.fork.forkSlot}`);
@@ -159,6 +188,10 @@ export function registerWorld(program: Command, cli: CliContext): void {
             ),
           );
         });
+        if (alert && !cli.options.json) {
+          if (alert.outcomes.length === 0) cli.note('\nevery winner is paid in full');
+          else cli.io.stderr(`\nalert: winners would go unpaid if ${alert.outcomes.join(' or ')} wins`);
+        }
       },
     );
 }
@@ -239,6 +272,11 @@ export function summarizeSettlement(r: SettlementReport): SettlementSummary {
   };
 }
 
+/** Whether settling leaves a wallet winner unpaid: resolve refused, vault short, or a payout refused. */
+export function leavesWinnersUnpaid(s: Pick<SettlementSummary, 'resolved' | 'solvent' | 'refusedWallets'>): boolean {
+  return !s.resolved || !s.solvent || s.refusedWallets > 0;
+}
+
 export function describeOutcome(s: SettlementSummary): string {
   if (!s.resolved) return `resolve refused: ${s.resolveError ?? 'unknown error'}`;
   const parts = [];
@@ -271,6 +309,7 @@ interface MarketsOptions {
   search?: string;
   settle?: boolean;
   createCashAccounts?: boolean;
+  alert?: boolean;
 }
 
 function parseSearch(value: string): string {

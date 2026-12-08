@@ -6,7 +6,7 @@ import { main } from '../../src/cli/main.js';
 import { McpServer } from '../../src/cli/mcp.js';
 import type { Io } from '../../src/cli/output.js';
 import { Fork, JupiterPerps, runBacktest, runScenario, type Snapshot, syntheticPath } from '../../src/index.js';
-import { cachedSnapshot, canPrepare, WORLD_CACHE, worldSnapshot } from './fixtures.js';
+import { cachedSnapshot, canPrepare, STANDALONE, WORLD_CACHE, worldSnapshot } from './fixtures.js';
 
 const JLP = '.futra/jlp.fsnap';
 const WORLD = WORLD_CACHE;
@@ -296,6 +296,12 @@ describe('CLI errors', () => {
     expect(io.err.join('\n')).toMatch(/--create-cash-accounts needs --settle/);
   });
 
+  it('exits 2 on world markets --alert without --settle', async () => {
+    const io = capture();
+    expect(await main(['world', 'markets', '--alert'], io)).toBe(2);
+    expect(io.err.join('\n')).toMatch(/--alert needs --settle/);
+  });
+
   it('exits 2 on world markets --search without a word', async () => {
     const io = capture();
     expect(await main(['world', 'markets', '--search', ' '], io)).toBe(2);
@@ -332,5 +338,34 @@ describe.skipIf(!canPrepare(WORLD, { needsGpa: true }))('scenarios on World', ()
     const io = capture();
     expect(await main(['--snapshot', WORLD, 'run', 'examples/scenarios/world-settlement.json'], io)).toBe(0);
     expect(io.out.join('\n')).toMatch(/PASS/);
+  });
+
+  it('world settle --alert exits 3 while the program refuses a winner, 0 once their CASH accounts exist', async () => {
+    const market = Fork.fromSnapshot(await worldSnapshot()).label(STANDALONE) as string;
+    const refused = capture();
+    expect(
+      await main(['--snapshot', WORLD, '--json', 'world', 'settle', market, '--outcome', 'YES', '--alert'], refused),
+    ).toBe(3);
+    expect(JSON.parse(refused.out.join('\n')).alert).toEqual({ outcomes: ['YES'] });
+
+    const human = capture();
+    expect(await main(['--snapshot', WORLD, 'world', 'settle', market, '--outcome', 'YES', '--alert'], human)).toBe(3);
+    expect(human.err.join('\n')).toContain('alert: winners would go unpaid if YES wins');
+
+    const fixed = capture();
+    const argv = [
+      '--snapshot',
+      WORLD,
+      '--json',
+      'world',
+      'settle',
+      market,
+      '--outcome',
+      'YES',
+      '--alert',
+      '--create-cash-accounts',
+    ];
+    expect(await main(argv, fixed)).toBe(0);
+    expect(JSON.parse(fixed.out.join('\n')).alert).toEqual({ outcomes: [] });
   });
 });

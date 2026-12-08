@@ -45,8 +45,9 @@ export function createCli(io: Io = processIo()): { program: Command; cli: CliCon
 }
 
 /**
- * Run the CLI and return its exit code: 0 success, 1 failure, 2 usage error, 3 a position within
- * `--alert-within` of liquidation.
+ * Run the CLI and return its exit code: 0 success, 1 failure, 2 usage error, 3 an alert: a position
+ * within `--alert-within` of liquidation, or a World settlement with `--alert` that leaves a winner
+ * unpaid.
  */
 export async function main(argv: readonly string[], io: Io = processIo()): Promise<number> {
   const { program, cli } = createCli(io);

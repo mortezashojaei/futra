@@ -238,6 +238,24 @@ each market resolved and paid out on the local fork only; `world settle <market>
 An account is created only for a winner the program refused, and the payout is then sent again,
 so the accounts and rent are what the fix costs: one account per refused wallet.
 
+Before resolving a market, a cron job or CI step can gate on `--alert`, on `world settle` and on
+`world markets --settle`: exit `3` when the program would leave a wallet winner unpaid (resolve
+refused, vault short, or a payout refused). The outcomes or markets are named on stderr and in
+`--json` as `alert`:
+
+```
+$ futra world settle HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz --outcome YES --alert
+...
+alert: winners would go unpaid if YES wins
+$ echo $?
+3
+$ futra world settle HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz --outcome YES --alert --create-cash-accounts
+...
+every winner is paid in full
+$ echo $?
+0
+```
+
 ## Install
 
 ```bash
@@ -274,6 +292,7 @@ futra world market <address>                 # state, group, holders
 futra world settle <address>                 # resolve YES and NO in turn, push every payout
 futra world settle <address> --refused       # also list each wallet the program refuses to pay
 futra world settle <address> --create-cash-accounts  # create refused winners' CASH accounts and pay again
+futra world settle <address> --alert         # exit 3 if the program would leave a winner unpaid
 
 futra snapshot perps -o jlp.fsnap            # freeze live state, program bytes included
 futra snapshot world <address> -o world.fsnap
@@ -293,8 +312,9 @@ Global options:
 | `--rpc <url>` | Sets the mainnet RPC to fork from. |
 | `--verbose` | Prints stack traces and program logs on errors. |
 
-Exit codes: `0` success, `1` failure (including a failing scenario), `2` usage error, `3` a
-position within `--alert-within` of liquidation.
+Exit codes: `0` success, `1` failure (including a failing scenario), `2` usage error, `3` an
+alert: a position within `--alert-within` of liquidation, or a World settlement with `--alert` that
+leaves a winner unpaid.
 
 ### Agents (MCP)
 

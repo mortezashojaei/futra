@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeOutcome, summarizeSettlement } from '../../src/cli/commands/world.js';
+import { describeOutcome, leavesWinnersUnpaid, summarizeSettlement } from '../../src/cli/commands/world.js';
 import { type SettlementReport, titleMatches } from '../../src/index.js';
 
 const report = (overrides: Partial<SettlementReport>): SettlementReport => ({
@@ -52,6 +52,16 @@ describe('world markets --settle rows', () => {
     expect(describeOutcome(summarizeSettlement(report({ resolved: false, resolveError: 'MarketIsGroupMember' })))).toBe(
       'resolve refused: MarketIsGroupMember',
     );
+  });
+});
+
+describe('leavesWinnersUnpaid', () => {
+  it('flags refused payouts, a short vault and a refused resolve, not a market where every winner is paid', () => {
+    expect(leavesWinnersUnpaid(summarizeSettlement(report({})))).toBe(true);
+    expect(leavesWinnersUnpaid(summarizeSettlement(report({ refused: [], solvent: false })))).toBe(true);
+    expect(leavesWinnersUnpaid(summarizeSettlement(report({ refused: [], resolved: false })))).toBe(true);
+    expect(leavesWinnersUnpaid(summarizeSettlement(report({ refused: [] })))).toBe(false);
+    expect(leavesWinnersUnpaid(summarizeSettlement(report({ refused: [], owedToWallets: 0 })))).toBe(false);
   });
 });
 

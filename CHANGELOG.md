@@ -7,6 +7,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `--alert` on `futra world settle` and `world markets --settle`: exit code 3 when the program would
+  leave a wallet winner unpaid (resolve refused, vault short, or a payout refused; for `markets`,
+  also a market that could not be settled). The outcomes or markets are named on stderr and in
+  `--json` as `alert: { outcomes }` / `alert: { markets }`.
 - `--alert-within <percent>` on `futra perps position`, `positions` and `recent`: exit code 3 when an
   open position is within that oracle move of its liquidation price, either side, or is liquidatable
   now; the positions are named on stderr and in `--json` as `alert: { within, positions }`. For cron
