@@ -63,6 +63,11 @@ describe('futra mcp', () => {
     expect(calls[2]?.slice(3)).toEqual(['world', 'settle', POSITION, '--create-cash-accounts']);
     await request('tools/call', { name: 'world_markets', arguments: { limit: 5, settle: true } });
     expect(calls[3]?.slice(3)).toEqual(['world', 'markets', '-n', '5', '--settle']);
+    await request('tools/call', {
+      name: 'world_markets',
+      arguments: { limit: 5, settle: true, createCashAccounts: true },
+    });
+    expect(calls[4]?.slice(3)).toEqual(['world', 'markets', '-n', '5', '--settle', '--create-cash-accounts']);
   });
 
   it('reports invalid arguments and failed commands as tool errors', async () => {

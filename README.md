@@ -146,6 +146,32 @@ each market resolved and paid out on the local fork only; `world settle <market>
 `no wallet winners` means every winning token is held by a program account, such as World's
 market maker, which the operator does not push payouts to.
 
+With `--create-cash-accounts`, each market is settled after creating its winners' missing CASH
+accounts, and the program then pays every winner in all 10:
+
+```
+$ futra world markets -n 10 --settle --create-cash-accounts
+  MARKET                                         YES SUPPLY   IF YES WINS                                   IF NO WINS
+  HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz    16,930.04   all 302 wallets paid · 144 accounts created   no wallet winners
+  DUrcsasbw3PqDhTSf7oLjDJYiMdn1p3LyMeWKCY9fQKF    12,399.58   all 155 wallets paid · 79 accounts created    no wallet winners
+  FiBLuQ1rDZ85t9TCUne1Tv12qQonTrLRAx71uPq1UGQU    11,110.59   all 45 wallets paid · 13 accounts created     no wallet winners
+  4QcPgq6bjN5kQcvDNSzpdPUepG8ZCyGZ6vM1W5NbmYFx    10,754.10   all 48 wallets paid · 15 accounts created     no wallet winners
+  BhiSbf98jTCRbswe3aYfacUEapdfsVeMhNTajjMtqQfc    10,500.46   all 120 wallets paid · 44 accounts created    all 2 wallets paid · 2 accounts created
+  2GFfEN4ejf26RPJSGKSqbMarpKuis2YmvPkbHdYxKSQM    10,421.40   all 15 wallets paid · 1 account created       no wallet winners
+  FAGbCPhaif2mRSsMkKKS7cSR9aDoSki1kR4iiSBmostM     8,824.00   all 22 wallets paid · 4 accounts created      all 2 wallets paid · 2 accounts created
+  56C2ECq9bfq6wJz78zvJEn3LLaRkYfafubbZYrhnp6n6     6,543.34   all 69 wallets paid · 21 accounts created     no wallet winners
+  AD5gocY83tyHAJuDW19yHuYLYXF6w1T6aDuWrnqPybzL     6,001.55   all 65 wallets paid · 19 accounts created     no wallet winners
+  475kwp2bAsbwg3RrmSJUJVuHxsbvmb43umfkzWAxtZXh     5,878.46   all 57 wallets paid · 13 accounts created     no wallet winners
+
+if YES wins: the program refuses winners in 0 of 10 markets, with 353 missing CASH accounts created first (0.54335172 SOL rent)
+if NO wins: the program refuses winners in 0 of 10 markets, with 4 missing CASH accounts created first (0.00615696 SOL rent)
+slot 478888480
+each market resolved and paid out on the local fork only; `world settle <market> --refused` names the wallets
+```
+
+This creates every missing CASH account, including those of wallets the program would have paid
+anyway, so the rent is an upper bound on what the fix costs.
+
 ## Install
 
 ```bash
@@ -174,6 +200,7 @@ futra perps recent -t 100 --sort distance    # closest to liquidation first (als
 
 futra world markets -n 10                    # live markets by outstanding YES tokens
 futra world markets -n 10 --settle           # ... each settled YES and NO: wallets the program refuses to pay
+futra world markets -n 10 --settle --create-cash-accounts  # ... with missing CASH accounts created first
 futra world market <address>                 # state, group, holders
 futra world settle <address>                 # resolve YES and NO in turn, push every payout
 futra world settle <address> --refused       # also list each wallet the program refuses to pay
@@ -220,7 +247,7 @@ Other clients take the same command: `{ "command": "npx", "args": ["futra", "mcp
 | `perps_recent` | `perps recent` (`transactions`, `sort`, `all`) |
 | `perps_position` | `perps position` (`address`, `after`) |
 | `perps_positions` | `perps positions` (`owner`, `sort`, `all`) |
-| `world_markets` | `world markets` (`limit`, `settle`) |
+| `world_markets` | `world markets` (`limit`, `settle`, `createCashAccounts`) |
 | `world_settle` | `world settle` (`market`, `outcome`, `refused`, `createCashAccounts`) |
 | `run_scenario` | `run` (`scenario` object, or `path` to a file) |
 | `scenario_schema` | `schema` |

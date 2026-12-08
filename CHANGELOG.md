@@ -11,6 +11,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
   per outcome, the wallets and CASH the program refuses to pay. On the 10 largest live markets at
   slot 478880559 it refuses winners in 9 if YES wins (158 wallets, 8,247.40 CASH). The MCP
   `world_markets` tool takes `settle`.
+- `futra world markets --settle --create-cash-accounts`: the same, with each market's missing CASH
+  accounts created before the payouts, and the accounts and rent that takes. At slot 478888480 the
+  program then pays every winner in the 10 largest markets (353 accounts, 0.54335172 SOL if YES
+  wins). The MCP `world_markets` tool takes `createCashAccounts`.
 - `futra perps recent` and `JupiterPerps.fetchRecentPositions()`: open positions found in the JLP
   pool's latest transactions, with the program's liquidation prices. Needs no `getProgramAccounts`,
   so it runs on the public endpoint.

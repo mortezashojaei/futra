@@ -82,8 +82,18 @@ export const TOOLS: Record<string, Tool> = {
     input: z.object({
       limit: z.number().int().min(1).optional().describe('how many (default 15)'),
       settle: z.boolean().optional().describe('settle each market both ways and report refused payouts'),
+      createCashAccounts: z
+        .boolean()
+        .optional()
+        .describe('with settle: create missing CASH accounts before the payouts, and report how many and their rent'),
     }),
-    argv: (a) => ['world', 'markets', ...option('-n', a.limit), ...flag('--settle', a.settle)],
+    argv: (a) => [
+      'world',
+      'markets',
+      ...option('-n', a.limit),
+      ...flag('--settle', a.settle),
+      ...flag('--create-cash-accounts', a.createCashAccounts),
+    ],
   }),
   world_settle: tool({
     description:

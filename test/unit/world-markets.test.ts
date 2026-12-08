@@ -44,6 +44,11 @@ describe('world markets --settle rows', () => {
     expect(describeOutcome(summarizeSettlement(report({ solvent: false })))).toBe(
       'UNDERCOLLATERALISED · 3 wallets refused 30.00 CASH',
     );
+    const created = summarizeSettlement(
+      report({ refused: [], walletsPaid: 6, cashAccountsCreated: 4, cashAccountRent: 0.00615696 }),
+    );
+    expect(created).toMatchObject({ cashAccountsCreated: 4, cashAccountRent: 0.00615696 });
+    expect(describeOutcome(created)).toBe('all 6 wallets paid · 4 accounts created');
     expect(describeOutcome(summarizeSettlement(report({ resolved: false, resolveError: 'MarketIsGroupMember' })))).toBe(
       'resolve refused: MarketIsGroupMember',
     );

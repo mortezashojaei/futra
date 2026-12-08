@@ -164,6 +164,12 @@ describe('CLI errors', () => {
     expect(io.err.join('\n')).toMatch(/invalid scenario:\n {2}- protocol: /);
   });
 
+  it('exits 2 on world markets --create-cash-accounts without --settle', async () => {
+    const io = capture();
+    expect(await main(['world', 'markets', '--create-cash-accounts'], io)).toBe(2);
+    expect(io.err.join('\n')).toMatch(/--create-cash-accounts needs --settle/);
+  });
+
   it('exits 2 unless run gets exactly one of a file or --inline', async () => {
     for (const argv of [['run'], ['run', 'a.json', '--inline', '{}']]) {
       const io = capture();
