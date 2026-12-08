@@ -116,6 +116,28 @@ describe.skipIf(!canPrepare(CACHE))('Jupiter Perps (original program)', () => {
     expect(perps.liquidationPrice(position) as number).toBeGreaterThan(day0);
   });
 
+  it('finds when borrow fees alone make a position liquidatable at a constant price', () => {
+    const { position } = shortSol();
+    perps.setPrice('SOL', (perps.liquidationPrice(position) as number) * 0.999);
+    const seconds = perps.secondsToLiquidation(position, { resolution: 60 }) as number;
+    expect(seconds).toBeGreaterThan(0);
+    const after = (s: number) =>
+      fork.sandbox(() => {
+        perps.advance(s);
+        perps.refreshOracles();
+        return perps.isLiquidatable(position);
+      });
+    expect(after(seconds)).toBe(true);
+    expect(after(seconds - 60)).toBe(false);
+    expect(perps.position(position).open).toBe(true); // probes change nothing
+    expect(perps.secondsToLiquidation(position, { within: 60 })).toBeNull();
+  });
+
+  it('reports the program overflowing on a long borrow-fee jump instead of calling the position safe', () => {
+    const { position } = shortSol();
+    expect(() => perps.secondsToLiquidation(position, { within: 60 * 86_400 })).toThrow(/MathOverflow/);
+  });
+
   it('closes a long and pays the trader in native SOL', () => {
     const bob = perps.createTrader('bob', { SOL: 10 });
     const { position } = perps.openPosition(bob, { market: 'SOL', side: 'long', sizeUsd: 500, collateral: 1 });

@@ -46,6 +46,19 @@ the program liquidates at 47,120.91 (+0.71% from the oracle)
 `perps recent` finds open positions in the pool's latest transactions, so it always has live ones to
 show. The addresses above will close eventually; run it to get current ones.
 
+Borrow fees keep moving that price while the position stays open. `perps position` also asks the
+program how long fees alone take to liquidate it at today's prices, and `--after` prices
+liquidation at a future time:
+
+```
+$ futra perps position DbXzNP465h8KPt3VzxHCBCzr8UKD68xnWwpUCC5X2u1L --after 7d
+LONG BTC  $1,313.98 notional · $13.21 collateral · 99.5x
+entry 46,914.47 · oracle 46,824.60
+the program liquidates at 46,567.39 (-0.55% from the oracle)
+at today’s prices, borrow fees make it liquidatable in 16.6 days
+after 7 days of borrow fees, the program liquidates at 46,675.99 (-0.32% from today’s oracle)
+```
+
 ```
 $ futra world settle HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz
 if YES wins
@@ -113,6 +126,7 @@ Futra forks from `https://api.mainnet-beta.solana.com` by default.
 futra perps markets                          # pool tokens and oracle prices
 futra perps recent                           # open positions from the latest pool transactions
 futra perps position <address>               # a live position and its liquidation price
+futra perps position <address> --after 7d     # ... and after 7 days of borrow fees (up to 30d)
 futra perps positions <wallet>               # all of a wallet's positions, with liquidation prices
 
 futra world markets -n 10                    # live markets by outstanding YES tokens
@@ -203,7 +217,7 @@ fixed.cashAccountRent;                                    // SOL spent on their 
 | What-ifs | `sandbox(fn)` · `atomic(fn)` |
 | Snapshots | `snapshot()` · `restore(s)` · `save(path)` · `stateHash()` |
 | Audit | `provenanceOf(a)` · `syntheticWrites()` · `impersonations()` |
-| `JupiterPerps` | `load` · `markets` · `price` · `setPrice` · `advance` · `createTrader` · `openPosition` · `closePosition` · `liquidate` · `isLiquidatable` · `liquidationPrice` · `position` · `fetchPosition` · `fetchPositions` · `fetchRecentPositions` |
+| `JupiterPerps` | `load` · `markets` · `price` · `setPrice` · `advance` · `createTrader` · `openPosition` · `closePosition` · `liquidate` · `isLiquidatable` · `liquidationPrice` · `secondsToLiquidation` · `position` · `fetchPosition` · `fetchPositions` · `fetchRecentPositions` |
 | `World` | `load` · `listMarkets` · `state` · `holders` · `fetchHolders` · `createSyntheticHolder` · `resolve` · `redeem` · `settle` |
 
 ## Scenarios
@@ -304,6 +318,9 @@ fails. The tests cover this.
   history has no public API.
 - **Frozen market.** Only your actions change the fork: no other traders, LPs or AUM refreshes.
   Fills land one second after the request, at the oracle price.
+- **Borrow fees over 30 days.** Nobody else trades on the fork, so the program accrues borrow
+  interest over a clock jump in one step. For USDC-collateral shorts its arithmetic overflows
+  (`MathOverflow`) beyond about 33 days, so fee projections stop at 30 days.
 - **On-demand liquidation.** Liquidation is checked when you ask, or once per bar in backtests,
   not continuously.
 - **Market orders only.** Limit orders, TP/SL and the `instant*` instructions are not wrapped.

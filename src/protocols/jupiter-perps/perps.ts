@@ -133,6 +133,12 @@ const TRADER_LAMPORTS = 10n * 1_000_000_000n;
  * are oracle prices, the balances given to local traders, and the keeper's signature, and all
  * three are logged.
  */
+/**
+ * The longest clock jump over which the program can accrue borrow interest for every position: on
+ * a fork nobody else trades, USDC-collateral shorts overflow beyond about 33 days.
+ */
+export const MAX_FEE_HORIZON = 30 * 86_400;
+
 export class JupiterPerps {
   readonly pool: PublicKey;
   /** Signer impersonated for fills and liquidations. */
@@ -517,6 +523,51 @@ export class JupiterPerps {
       }
       return unsafe;
     });
+  }
+
+  /**
+   * How long until borrow fees alone make the program accept liquidation, if every oracle price
+   * stays where it is now. Found by bisection over time: each probe advances the clock, re-publishes
+   * the current prices and simulates `liquidateFullPosition4`. Changes nothing.
+   *
+   * Nobody else trades on the fork, so the program accrues borrow interest over the whole gap in one
+   * step. For USDC-collateral shorts its arithmetic overflows (`MathOverflow`) on gaps beyond about
+   * 33 days, so `within` defaults to 30 days, and an overflowing probe throws instead of reading as
+   * "not liquidatable".
+   *
+   * @returns seconds from now (0 if liquidatable already, otherwise rounded up to `resolution`), or
+   *   `null` if the position is closed or survives `within` seconds.
+   */
+  secondsToLiquidation(
+    position: AddressLike,
+    { within = MAX_FEE_HORIZON, resolution = 3_600 }: { within?: number; resolution?: number } = {},
+  ): number | null {
+    const address = toPublicKey(position);
+    if (!this.position(address).open) return null;
+    const liquidatableAfter = (seconds: number) =>
+      this.fork.sandbox(() => {
+        this.advance(seconds);
+        this.refreshOracles();
+        this.#ensureFreshPrice(address);
+        const result = this.fork.simulate([this.#liquidateInstruction(address, this.keeper)], {
+          impersonate: [this.keeper],
+        });
+        if (!result.ok && result.error.name === 'MathOverflow')
+          throw new FutraError(
+            `Jupiter Perps overflows (MathOverflow) accruing ${(seconds / 86_400).toFixed(1)} days of borrow interest in one step; use a shorter horizon`,
+          );
+        return result.ok;
+      });
+    if (liquidatableAfter(0)) return 0;
+    if (!liquidatableAfter(within)) return null;
+    let safe = 0;
+    let unsafe = within;
+    while (unsafe - safe > resolution) {
+      const mid = Math.floor((safe + unsafe) / 2);
+      if (liquidatableAfter(mid)) unsafe = mid;
+      else safe = mid;
+    }
+    return unsafe;
   }
 
   /** A position in the fork. */

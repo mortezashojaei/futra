@@ -95,6 +95,14 @@ describe('CLI errors', () => {
     expect(io.err.join('\n')).toMatch(/unknown command 'nope'/);
   });
 
+  it('exits 2 when --after is not a positive duration', async () => {
+    for (const after of ['soon', '0', '31d']) {
+      const io = capture();
+      expect(await main(['perps', 'position', 'x', '--after', after], io)).toBe(2);
+      expect(io.err.join('\n')).toMatch(/--after <duration>.* is invalid/);
+    }
+  });
+
   it('exits 1 with a readable message for an invalid scenario', async () => {
     const io = capture();
     expect(await main(['run', 'package.json'], io)).toBe(1);

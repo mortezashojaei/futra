@@ -1,5 +1,6 @@
 import { type Command, InvalidArgumentError } from 'commander';
-import { JupiterPerps, type Position } from '../../protocols/jupiter-perps/index.js';
+import { JupiterPerps, MAX_FEE_HORIZON, type Position } from '../../protocols/jupiter-perps/index.js';
+import { parseDuration } from '../../scenario/schema.js';
 import type { CliContext } from '../context.js';
 import { formatPercent, formatPrice, formatUsd, table } from '../output.js';
 
@@ -31,12 +32,18 @@ export function registerPerps(program: Command, cli: CliContext): void {
     .command('position')
     .description('a live position and the price at which the program would liquidate it')
     .argument('<address>', 'position account')
-    .action(async (address: string) => {
+    .option(
+      '--after <duration>',
+      'also price liquidation after this much borrow-fee accrual, up to 30d (e.g. "7d", "12h")',
+      parseAfter,
+    )
+    .action(async (address: string, options: { after?: number }) => {
       const jup = await JupiterPerps.load(await cli.fork());
       const position = await jup.fetchPosition(address);
       const row = analyse(jup, position);
-      cli.output({ slot: jup.fork.forkSlot, ...row }, () => {
-        cli.print(describe(cli, row));
+      const outlook = position.open ? feeOutlook(jup, position, options.after) : {};
+      cli.output({ slot: jup.fork.forkSlot, ...row, ...outlook }, () => {
+        cli.print(describe(cli, row, outlook));
       });
     });
 
@@ -136,7 +143,42 @@ function analyse(jup: JupiterPerps, p: Position): PositionRow {
   };
 }
 
-function describe(cli: CliContext, r: PositionRow): string {
+/** What borrow fees do to a position if prices stay where they are. */
+interface FeeOutlook {
+  /** Seconds until the program accepts liquidation at today's prices; null if not within MAX_FEE_HORIZON. */
+  liquidatableByFeesIn?: number | null;
+  after?: { seconds: number; liquidationPrice: number | null; distance: number | null };
+}
+
+function feeOutlook(jup: JupiterPerps, p: Position, after: number | undefined): FeeOutlook {
+  const outlook: FeeOutlook = { liquidatableByFeesIn: jup.secondsToLiquidation(p.address) };
+  if (after !== undefined) {
+    const liquidationPrice = jup.fork.sandbox(() => {
+      jup.advance(after);
+      jup.refreshOracles();
+      return jup.liquidationPrice(p.address);
+    });
+    const oraclePrice = jup.price(p.market);
+    outlook.after = {
+      seconds: after,
+      liquidationPrice,
+      distance: liquidationPrice === null ? null : liquidationPrice / oraclePrice - 1,
+    };
+  }
+  return outlook;
+}
+
+function formatSeconds(seconds: number): string {
+  const [value, unit] =
+    seconds >= 2 * 86_400
+      ? [seconds / 86_400, 'days']
+      : seconds >= 3_600
+        ? [seconds / 3_600, 'hours']
+        : [Math.ceil(seconds / 60), 'minutes'];
+  return `${Number(value.toFixed(1))} ${unit}`;
+}
+
+function describe(cli: CliContext, r: PositionRow, outlook: FeeOutlook = {}): string {
   if (!r.open) return `${r.address} is closed`;
   const lines = [
     `${cli.style('bold', `${r.side.toUpperCase()} ${r.market}`)}  ${formatUsd(r.sizeUsd)} notional · ${formatUsd(r.collateralUsd)} collateral · ${(r.sizeUsd / r.collateralUsd).toFixed(1)}x`,
@@ -147,7 +189,39 @@ function describe(cli: CliContext, r: PositionRow): string {
       ? 'the program would not liquidate this position at any price'
       : `the program liquidates at ${cli.style('bold', formatPrice(r.liquidationPrice))} (${formatPercent(r.distance ?? 0)} from the oracle)`,
   );
+  const { liquidatableByFeesIn: feesIn, after } = outlook;
+  if (feesIn !== undefined) {
+    lines.push(
+      feesIn === null
+        ? `at today’s prices, borrow fees do not make it liquidatable within ${formatSeconds(MAX_FEE_HORIZON)}`
+        : feesIn === 0
+          ? 'the program would liquidate it at today’s prices'
+          : `at today’s prices, borrow fees make it liquidatable in ${formatSeconds(feesIn)}`,
+    );
+  }
+  if (after) {
+    lines.push(
+      after.liquidationPrice === null
+        ? `after ${formatSeconds(after.seconds)} of borrow fees, no price liquidates it`
+        : `after ${formatSeconds(after.seconds)} of borrow fees, the program liquidates at ${formatPrice(after.liquidationPrice)} (${formatPercent(after.distance ?? 0)} from today’s oracle)`,
+    );
+  }
   return lines.join('\n');
+}
+
+function parseAfter(value: string): number {
+  let seconds: number;
+  try {
+    seconds = parseDuration(value);
+  } catch {
+    throw new InvalidArgumentError(`expected a duration such as "12h" or "7d", got "${value}"`);
+  }
+  if (seconds <= 0) throw new InvalidArgumentError(`expected a positive duration, got "${value}"`);
+  if (seconds > MAX_FEE_HORIZON)
+    throw new InvalidArgumentError(
+      `at most ${formatSeconds(MAX_FEE_HORIZON)}: the fork accrues borrow interest in one step, and the program overflows on longer gaps`,
+    );
+  return seconds;
 }
 
 function parseTransactions(value: string): number {

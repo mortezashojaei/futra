@@ -15,6 +15,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - `futra world settle --create-cash-accounts` and `settle(outcome, { createCashAccounts })`: create
   each payout receiver's missing CASH account before its payout. On market `HcibqECN…` the program
   then pays all 302 winning wallets instead of 226.
+- `futra perps position --after <duration>` and `JupiterPerps.secondsToLiquidation()`: how long borrow
+  fees alone take to make a position liquidatable at today's prices, and the program's liquidation
+  price after up to 30 days of fees.
 
 ### Fixed
 

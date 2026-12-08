@@ -11,6 +11,7 @@ export {
   type Custody,
   JupiterPerps,
   type JupiterPerpsOptions,
+  MAX_FEE_HORIZON,
   type Market,
   type OpenPositionParams,
   type OpenPositionResult,
