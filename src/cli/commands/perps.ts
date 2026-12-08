@@ -52,10 +52,19 @@ export function registerPerps(program: Command, cli: CliContext): void {
     .description("a wallet's open positions with their liquidation prices (needs getProgramAccounts)")
     .argument('<owner>', 'wallet address')
     .option('--all', 'include closed position accounts')
-    .action(async (owner: string, options: { all?: boolean }) => {
+    .option(
+      '--sort <key>',
+      'order rows by size (largest first), distance (closest to liquidation first) or fees (soonest fee liquidation first)',
+      parseSort,
+      'size',
+    )
+    .action(async (owner: string, options: { all?: boolean; sort: SortKey }) => {
       const jup = await JupiterPerps.load(await cli.fork());
       const positions = (await jup.fetchPositions(owner)).filter((p) => options.all || p.open);
-      const rows = positions.map((p) => analyse(jup, p));
+      const rows = sortRows(
+        positions.map((p) => analyse(jup, p)),
+        options.sort,
+      );
       cli.output({ slot: jup.fork.forkSlot, owner, positions: rows }, () => {
         if (rows.length === 0) {
           cli.print(`no ${options.all ? '' : 'open '}positions for ${owner}`);
@@ -71,11 +80,20 @@ export function registerPerps(program: Command, cli: CliContext): void {
     .description('open positions touched by the latest Jupiter Perps transactions, with liquidation prices')
     .option('-t, --transactions <count>', 'recent pool transactions to scan (1-1000)', parseTransactions, 20)
     .option('--all', 'include closed position accounts')
-    .action(async (options: { transactions: number; all?: boolean }) => {
+    .option(
+      '--sort <key>',
+      'order rows by size (largest first), distance (closest to liquidation first) or fees (soonest fee liquidation first)',
+      parseSort,
+      'size',
+    )
+    .action(async (options: { transactions: number; all?: boolean; sort: SortKey }) => {
       const { transactions } = options;
       const jup = await JupiterPerps.load(await cli.fork());
       const recent = await jup.fetchRecentPositions({ transactions });
-      const rows = recent.positions.filter((p) => options.all || p.open).map((p) => analyse(jup, p));
+      const rows = sortRows(
+        recent.positions.filter((p) => options.all || p.open).map((p) => analyse(jup, p)),
+        options.sort,
+      );
       const { read, unread } = recent;
       cli.output({ slot: jup.fork.forkSlot, transactions, read, unread, positions: rows }, () => {
         const scanned = `last ${transactions} pool transactions: ${read + unread} succeeded${unread ? `, ${unread} not served by the RPC` : ''}`;
@@ -87,6 +105,39 @@ export function registerPerps(program: Command, cli: CliContext): void {
         cli.print(positionTable(rows));
       });
     });
+}
+
+const SORT_KEYS = ['size', 'distance', 'fees'] as const;
+export type SortKey = (typeof SORT_KEYS)[number];
+
+/**
+ * Orders rows for a risk view. `distance` is the absolute oracle move to the liquidation price; rows
+ * with no value (closed, or not liquidatable within the search) go last, largest first among them.
+ */
+export function sortRows<T extends Pick<PositionRow, 'sizeUsd' | 'distance' | 'liquidatableByFeesIn'>>(
+  rows: T[],
+  key: SortKey,
+): T[] {
+  const metric = (r: T): number | null =>
+    key === 'distance'
+      ? r.distance === null
+        ? null
+        : Math.abs(r.distance)
+      : key === 'fees'
+        ? r.liquidatableByFeesIn
+        : -r.sizeUsd;
+  return [...rows].sort((a, b) => {
+    const ma = metric(a);
+    const mb = metric(b);
+    if (ma === null || mb === null) return ma === mb ? b.sizeUsd - a.sizeUsd : ma === null ? 1 : -1;
+    return ma - mb || b.sizeUsd - a.sizeUsd;
+  });
+}
+
+function parseSort(value: string): SortKey {
+  if (!(SORT_KEYS as readonly string[]).includes(value))
+    throw new InvalidArgumentError(`expected one of ${SORT_KEYS.join(', ')}, got "${value}"`);
+  return value as SortKey;
 }
 
 function positionTable(rows: PositionRow[]): string {

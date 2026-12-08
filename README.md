@@ -56,7 +56,9 @@ at today’s prices, borrow fees make it liquidatable in 7.8 days
 ```
 
 `perps recent` finds open positions in the pool's latest transactions, so it always has live ones to
-show. The addresses above will close eventually; run it to get current ones.
+show. The addresses above will close eventually; run it to get current ones. Rows are largest
+first; `--sort distance` puts the positions closest to liquidation (either side) first, and
+`--sort fees` the ones borrow fees will liquidate soonest.
 
 Borrow fees keep moving the liquidation price while a position stays open. `FEES LIQUIDATE IN` is
 how long fees alone take to make the program accept liquidation if prices stay where they are. It
@@ -142,6 +144,7 @@ futra perps recent                           # open positions from the latest po
 futra perps position <address>               # a live position and its liquidation price
 futra perps position <address> --after 7d     # ... and after 7 days of borrow fees (up to 30d)
 futra perps positions <wallet>               # all of a wallet's positions, with liquidation prices
+futra perps recent -t 100 --sort distance    # closest to liquidation first (also: --sort fees, size)
 
 futra world markets -n 10                    # live markets by outstanding YES tokens
 futra world market <address>                 # state, group, holders

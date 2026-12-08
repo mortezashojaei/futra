@@ -121,6 +121,12 @@ describe('CLI errors', () => {
     }
   });
 
+  it('exits 2 on an unknown --sort key', async () => {
+    const io = capture();
+    expect(await main(['perps', 'recent', '--sort', 'pnl'], io)).toBe(2);
+    expect(io.err.join('\n')).toMatch(/expected one of size, distance, fees, got "pnl"/);
+  });
+
   it('exits 1 with a readable message for an invalid scenario', async () => {
     const io = capture();
     expect(await main(['run', 'package.json'], io)).toBe(1);

@@ -18,6 +18,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - `futra perps position --after <duration>` and `JupiterPerps.secondsToLiquidation()`: how long borrow
   fees alone take to make a position liquidatable at today's prices, and the program's liquidation
   price after up to 30 days of fees.
+- `--sort size|distance|fees` on `futra perps recent` and `futra perps positions`: list the positions
+  closest to liquidation, either side, or soonest to be liquidated by borrow fees, first.
 - `futra perps recent` and `perps positions` show a `FEES LIQUIDATE IN` column, and their `--json`
   rows carry `liquidatableByFeesIn` (seconds, or null beyond 30 days).
 
