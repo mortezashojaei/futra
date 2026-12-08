@@ -11,8 +11,8 @@
 **Know what a live Solana market will do to your money before it happens.**
 
 Futra copies a protocol's production program and live state from mainnet into an in-process SVM
-on your machine. It then plays the off-chain actors a plain fork is missing: keepers, oracle feeds
-and market operators.
+on your machine. It then plays the off-chain actors a plain fork is missing: keepers, oracle feeds,
+market operators and market makers' quoters.
 
 With that you can move prices, advance time, trade, liquidate, resolve, pay out and rewind. Each
 action takes milliseconds, and after the first fork everything runs offline.
@@ -365,7 +365,7 @@ Other clients take the same command: `{ "command": "npx", "args": ["futra", "mcp
 | `perps_positions` | `perps positions` (`owner`, `sort`, `all`, `prices`) |
 | `world_markets` | `world markets` (`limit`, `search`, `settle`, `createCashAccounts`) |
 | `world_settle` | `world settle` (`market`, `outcome`, `refused`, `createCashAccounts`, `fixTransactions` payer) |
-| `run_scenario` | `run` (`scenario` object, or `path` to a file) |
+| `run_scenario` | `run` (`scenario` object, or `path` to a file), including market simulations |
 | `scenario_schema` | `schema` |
 
 A `perps_position` call with `{ "address": "4iEcCF3vxEfRTE1WhH2dUwt7mLBUPeDYCJbtS8eUqvWT", "after": "3d" }`
@@ -438,6 +438,18 @@ crash.poolValueUsd;                                       // { start, end, chang
 market.crowd('degens');                                   // { entered, liquidated, refused, pnlUsd, ... }
 ```
 
+```ts
+import { Fork, World, WorldMaker, WorldSimulation } from 'futra';
+
+const world = await World.load(new Fork(), 'HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz');
+const market = new WorldSimulation(await WorldMaker.load(world)); // World's market maker, its mainnet program
+market.addCrowd({ name: 'believers', traders: 20, side: 'YES', sizeUsd: { min: 10, max: 50 } });
+const rally = market.path({ to: 0.25, seconds: 30 * 86_400 }); // the maker's fair price of YES
+rally.maker;                                              // { pnlIfYes, pnlIfNo, cashChange, ... }
+world.settle('YES');                                      // the program pays every winner, crowds included
+market.crowd('believers');                                // { entered, holding, refused, pnlUsd, ... }
+```
+
 ### Design
 
 - **Network only when loading.** `fetch`, `load` and `fetchHolders` talk to mainnet. Everything
@@ -465,8 +477,11 @@ market.crowd('degens');                                   // { entered, liquidat
 | What-ifs | `sandbox(fn)` · `atomic(fn)` |
 | Snapshots | `snapshot()` · `restore(s)` · `save(path)` · `stateHash()` |
 | Audit | `provenanceOf(a)` · `syntheticWrites()` · `impersonations()` |
-| `JupiterPerps` | `load` · `markets` · `price` · `setPrice` · `advance` · `createTrader` · `openPosition` · `closePosition` · `liquidate` · `isLiquidatable` · `liquidationPrice` · `secondsToLiquidation` · `position` · `fetchPosition` · `fetchPositions` · `fetchRecentPositions` |
+| `JupiterPerps` | `load` · `markets` · `price` · `setPrice` · `advance` · `createTrader` · `openPosition` · `closePosition` · `closeQuote` · `liquidate` · `isLiquidatable` · `liquidationPrice` · `secondsToLiquidation` · `poolValueUsd` · `utilisation` · `position` · `fetchPosition` · `fetchPositions` · `fetchRecentPositions` |
 | `World` | `load` · `listMarkets` · `state` · `holders` · `fetchHolders` · `createSyntheticHolder` · `resolve` · `redeem` · `settle` |
+| `WorldMaker` | `load` · `fairPrice` · `setFairPrice` · `quote` · `createTrader` · `fund` · `buy` · `sell` · `balances` · `inventory` |
+| `PerpsSimulation` | `addCrowd` · `watch` · `act` · `path` · `crowd` · `crowds` · `liquidations` · `pool` |
+| `WorldSimulation` | `addCrowd` · `act` · `path` · `crowd` · `crowds` · `makerExposure` |
 
 ## Scenarios
 
@@ -734,7 +749,8 @@ fails. The tests cover this.
   the programs' own responses. `closePositionRequest3` was reconstructed from mainnet transactions.
 - **Keepers can rotate.** Fills impersonate keepers seen on mainnet in December 2026. If Jupiter
   rotates them, fills fail with a clear `InvalidKeeper` message. Set `FUTRA_JUPITER_KEEPER` to a
-  current keeper.
+  current keeper. World maker trades likewise use DFlow's router accounts seen in December 2026;
+  if DFlow changes them, maker trades fail with a missing signature.
 - **No historical state.** Standard RPC cannot serve accounts at past slots, and Jupiter's oracle
   history has no public API.
 - **The market moves only as you script it.** Only your actions and your crowds change the fork: no

@@ -16,10 +16,10 @@ The evidence behind each decision is in [RESEARCH.md](RESEARCH.md).
 cli/            futra command: thin, testable (injected IO), JSON on demand
 scenario/       JSON scenarios: zod schema (types + published JSON Schema) and runner
 backtest/       strategy replay over a price path; data sources
-simulation/     crowds of rule-following traders, price paths and a keeper, over an adapter
+simulation/     markets with people in them: rule-following crowds and price paths, over an adapter
 protocols/      one adapter per protocol: discovery, actors, quirks
   jupiter-perps/  request + keeper fill, Doves oracle, IDL-driven instructions
-  world/          operator resolution and pushed payouts, reverse-engineered layout
+  world/          operator resolution and pushed payouts, the market maker, reverse-engineered layouts
 core/           Fork (LiteSVM + mainnet), snapshots, provenance, errors, amounts, RPC
 ```
 
@@ -108,8 +108,8 @@ if *people* do this?". It is the same machinery with more actors:
 
 | Decision | Choice | Why |
 |---|---|---|
-| Behaviour | A crowd is N traders sharing one rule: side, size and leverage (fixed or a range), an entry time or price condition, and take-profit, stop-loss or holding-time exits | Rules are small enough to read in a scenario and to state as the assumption. Anything richer belongs in a backtest strategy. |
-| Execution | Every entry, exit and liquidation goes through the adapter, so through the program | The program, not the simulation, decides fills, refusals, fees and thresholds. A refused entry is a result, counted by its error name. |
+| Behaviour | A crowd is N traders sharing one rule: side, size (and leverage on perps), fixed or a range, an entry time or price condition, and take-profit, stop-loss or holding-time exits | Rules are small enough to read in a scenario and to state as the assumption. Anything richer belongs in a backtest strategy. |
+| Execution | Every entry, exit and liquidation goes through the adapter, so through the programs (Jupiter Perps; World's market maker and World) | The program, not the simulation, decides fills, refusals, fees and thresholds. A refused entry is a result, counted by its error name. |
 | Time | A path moves one oracle price in a straight line over ticks. Each tick: the keeper liquidates, traders exit, traders enter | Liquidation comes first because a keeper acts on the adverse price before a trader can react. Shapes are composed from several paths. |
 | Clock | Ticks follow an absolute schedule | Each two-step trade takes a second of fork time; a crowd entering together must not stretch the path. |
 | Randomness | Seeded by the crowd's name (`core/random.ts`, shared with synthetic price paths) | Scenarios stay reproducible: the same file gives the same state hash. |
@@ -129,7 +129,8 @@ the maker's fair price of YES, and the report adds what the maker makes under ea
 3. Register the program's errors with `fork.errors.register(programId, errors)`.
 4. Add integration tests that run the original program from a cached snapshot. Include at least
    one test where the program *refuses*.
-5. Add a scenario driver and schema branch if scenarios should drive it.
+5. Add a scenario driver and schema branch if scenarios should drive it, and a simulation in
+   `simulation/` if crowds should trade it, reusing the rules in `simulation/crowd.ts`.
 
 ## Roadmap
 
