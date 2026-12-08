@@ -138,6 +138,20 @@ describe.skipIf(!canPrepare(CACHE))('Jupiter Perps (original program)', () => {
     expect(() => perps.secondsToLiquidation(position, { within: 60 * 86_400 })).toThrow(/MathOverflow/);
   });
 
+  it('reports the overflow from a liquidation price after a long clock jump instead of a RangeError', () => {
+    const { position } = shortSol();
+    perps.advance(40 * 86_400);
+    expect(() => perps.liquidationPrice(position)).toThrow(/MathOverflow/);
+  });
+
+  it('refuses an oracle price its u64 field cannot hold', () => {
+    const max = perps.custody('SOL').oracle.maxPrice();
+    expect(max).toBeGreaterThan(1e9);
+    perps.setPrice('SOL', max);
+    expect(perps.price('SOL')).toBe(max);
+    expect(() => perps.setPrice('SOL', max * 2)).toThrow(/above the oracle's maximum/);
+  });
+
   it('closes a long and pays the trader in native SOL', () => {
     const bob = perps.createTrader('bob', { SOL: 10 });
     const { position } = perps.openPosition(bob, { market: 'SOL', side: 'long', sizeUsd: 500, collateral: 1 });

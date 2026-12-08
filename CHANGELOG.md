@@ -28,6 +28,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
   one refused wallet holds 0.62 SOL. The README and research notes now give the verified cause: the
   program funds a missing CASH account from the closed outcome account's rent, and refuses when that
   account holds too little, cannot be closed, or would leave the wallet below rent exemption.
+- `JupiterPerps.liquidationPrice()` threw a Node `RangeError` (u64 out of range in the oracle write)
+  when every probe failed, as for a USDC-collateral short after more than about 33 days of
+  unaccrued borrow interest. It now throws the program's `MathOverflow` as a `FutraError`, like
+  `secondsToLiquidation()`, and its upward search stops at the highest price the oracle can hold.
 
 ## [0.1.0] - 2026-12-07
 

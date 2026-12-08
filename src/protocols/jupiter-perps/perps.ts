@@ -139,6 +139,20 @@ const TRADER_LAMPORTS = 10n * 1_000_000_000n;
  */
 export const MAX_FEE_HORIZON = 30 * 86_400;
 
+/**
+ * A liquidation probe that fails with `MathOverflow` says nothing about the position's safety:
+ * the program could not accrue the pending borrow interest in one step. Throw instead of letting a
+ * caller read it as "not liquidatable".
+ */
+function throwIfBorrowOverflow(result: TransactionResult, seconds?: number): void {
+  if (result.ok || result.error.name !== 'MathOverflow') return;
+  throw new FutraError(
+    seconds === undefined
+      ? 'Jupiter Perps overflows (MathOverflow) accruing the borrow interest pending since the last trade on the fork in one step; advance the clock less (about 33 days is the limit)'
+      : `Jupiter Perps overflows (MathOverflow) accruing ${(seconds / 86_400).toFixed(1)} days of borrow interest in one step; use a shorter horizon`,
+  );
+}
+
 export class JupiterPerps {
   readonly pool: PublicKey;
   /** Signer impersonated for fills and liquidations. */
@@ -491,7 +505,10 @@ export class JupiterPerps {
    * simulated `liquidateFullPosition4` calls at the current fork time. The program decides at each
    * probe, so fees, accrued borrow interest and its own rounding are all included. Changes nothing.
    *
-   * @returns the price, or `null` if the position is closed or cannot be liquidated by price.
+   * @returns the price, or `null` if the position is closed or cannot be liquidated at any price the
+   *   oracle can hold.
+   * @throws FutraError if the program overflows accruing the pending borrow interest (see
+   *   {@link MAX_FEE_HORIZON}).
    */
   liquidationPrice(position: AddressLike, { tolerance = 1e-4 }: { tolerance?: number } = {}): number | null {
     const address = toPublicKey(position);
@@ -502,20 +519,25 @@ export class JupiterPerps {
       this.#ensureFreshPrice(address);
       const ix = this.#liquidateInstruction(address, this.keeper);
       const now = this.fork.now();
-      const liquidatableAt = (price: number) => {
+      const simulateAt = (price: number) => {
         oracle.write(price, now);
-        return this.fork.simulate([ix], { impersonate: [this.keeper] }).ok;
+        return this.fork.simulate([ix], { impersonate: [this.keeper] });
       };
+      const liquidatableAt = (price: number) => simulateAt(price).ok;
       const start = oracle.read().price;
-      if (liquidatableAt(start)) return start;
+      const first = simulateAt(start);
+      if (first.ok) return start;
+      throwIfBorrowOverflow(first);
+      // Search away from the current price; a short's search stops where the oracle field runs out.
       const step = state.side === 'long' ? 0.5 : 2;
+      const ceiling = oracle.maxPrice();
       let safe = start;
-      let unsafe = start * step;
-      for (let i = 0; i < 40 && !liquidatableAt(unsafe); i++) {
+      let unsafe = Math.min(start * step, ceiling);
+      for (let i = 0; i < 40 && unsafe !== safe && !liquidatableAt(unsafe); i++) {
         safe = unsafe;
-        unsafe *= step;
+        unsafe = Math.min(unsafe * step, ceiling);
       }
-      if (!liquidatableAt(unsafe)) return null;
+      if (unsafe === safe || !liquidatableAt(unsafe)) return null;
       while (Math.abs(unsafe - safe) / start > tolerance) {
         const mid = (unsafe + safe) / 2;
         if (liquidatableAt(mid)) unsafe = mid;
@@ -552,10 +574,7 @@ export class JupiterPerps {
         const result = this.fork.simulate([this.#liquidateInstruction(address, this.keeper)], {
           impersonate: [this.keeper],
         });
-        if (!result.ok && result.error.name === 'MathOverflow')
-          throw new FutraError(
-            `Jupiter Perps overflows (MathOverflow) accruing ${(seconds / 86_400).toFixed(1)} days of borrow interest in one step; use a shorter horizon`,
-          );
+        throwIfBorrowOverflow(result, seconds);
         return result.ok;
       });
     if (liquidatableAfter(0)) return 0;
