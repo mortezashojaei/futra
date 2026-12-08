@@ -5,6 +5,13 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-08
+
+### Changed
+
+- A new 60-second demo video, drawn from real runs and cut to an original soundtrack; the README
+  shows it as a GIF and links the full video with sound.
+
 ## [0.3.2] - 2026-12-08
 
 ### Changed
