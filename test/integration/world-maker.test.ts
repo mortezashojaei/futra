@@ -100,6 +100,28 @@ describe.skipIf(!canPrepare(WORLD_MAKER_CACHE, { needsGpa: true }))("World's mar
     expect(believers?.tokens).toBe(0);
   });
 
+  it('restoring a snapshot puts the crowds back with the market', async () => {
+    const report = await runScenario(
+      {
+        name: 'rally, then go back',
+        protocol: 'world',
+        market,
+        steps: [
+          { do: 'crowd', name: 'late', traders: 3, side: 'YES', stake: 10, enter: { when: '+0.1' } },
+          { do: 'snapshot', name: 'before' },
+          { do: 'path', change: '+0.2', over: '2d', every: '1d' },
+          { do: 'expectCrowd', crowd: 'late', metric: 'entered', min: 3 },
+          { do: 'restore', name: 'before' },
+          { do: 'expectCrowd', crowd: 'late', metric: 'entered', max: 0 },
+          { do: 'path', change: '+0.2', over: '2d', every: '1d' },
+          { do: 'expectCrowd', crowd: 'late', metric: 'entered', min: 3 },
+        ],
+      },
+      Fork.fromSnapshot(base),
+    );
+    expect(report.steps.filter((s) => !s.ok)).toEqual([]);
+  });
+
   it('CLI: prints the timeline, the crowds and the maker', async () => {
     const out: string[] = [];
     const io: Io = { color: false, stdout: (t) => out.push(t), stderr: () => {} };

@@ -15,7 +15,9 @@ import { type Io, processIo } from './output.js';
 export function createCli(io: Io = processIo()): { program: Command; cli: CliContext } {
   const program = new Command()
     .name('futra')
-    .description('Fork live Solana markets locally and run their original programs.')
+    .description(
+      'Fork live Solana markets locally, run their original programs, and simulate the people who trade them.',
+    )
     .version(VERSION)
     .option('--rpc <url>', 'mainnet RPC to fork from (default: FUTRA_RPC_URL, then the public endpoint)')
     .option('--snapshot <file>', 'start from a saved snapshot instead of live mainnet')

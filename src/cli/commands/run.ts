@@ -10,7 +10,9 @@ import { printSimulation, simulationLine } from '../simulation-output.js';
 export function registerRun(program: Command, cli: CliContext): void {
   const run = program
     .command('run')
-    .description('run a JSON scenario against the fork; exits 1 if any step fails')
+    .description(
+      'run a JSON scenario (trades, crowds, price paths, assertions) against the fork; exits 1 if any step fails',
+    )
     .argument('[scenario]', 'scenario file (.json)')
     .option('--inline <json>', 'the scenario as a JSON string instead of a file')
     .option('--save <file>', 'save the final state as a snapshot');

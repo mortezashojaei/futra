@@ -59,13 +59,17 @@ interface Driver<S> {
 
 type CommonStep = Extract<PerpsStep | WorldStep, { do: 'advance' | 'snapshot' | 'restore' }>;
 
-/** Steps every protocol shares: time and named snapshots. */
+/**
+ * Steps every protocol shares: time and named snapshots. A snapshot also holds the simulation's
+ * own record of who holds what, so restoring puts the crowds back with the market.
+ */
 class Timeline {
-  readonly #snapshots = new Map<string, Snapshot>();
+  readonly #snapshots = new Map<string, { state: Snapshot; rewind?: () => void }>();
 
   constructor(
     private readonly fork: Fork,
     private readonly advanceBy: (seconds: number) => void,
+    private readonly checkpoint: () => (() => void) | undefined,
   ) {}
 
   run(step: CommonStep): Record<string, unknown> {
@@ -76,12 +80,13 @@ class Timeline {
         return { seconds };
       }
       case 'snapshot':
-        this.#snapshots.set(step.name, this.fork.snapshot());
+        this.#snapshots.set(step.name, { state: this.fork.snapshot(), rewind: this.checkpoint() });
         return {};
       case 'restore': {
         const saved = this.#snapshots.get(step.name);
         if (!saved) throw new FutraError(`no snapshot named "${step.name}"`);
-        this.fork.restore(saved);
+        this.fork.restore(saved.state);
+        saved.rewind?.();
         return {};
       }
     }
@@ -156,8 +161,12 @@ class PerpsDriver implements Driver<PerpsStep> {
     scenario: PerpsScenario,
     private readonly values: Record<string, unknown>,
   ) {
-    this.#timeline = new Timeline(perps.fork, (seconds) => perps.advance(seconds));
     this.#market = new PerpsSimulation(perps);
+    this.#timeline = new Timeline(
+      perps.fork,
+      (seconds) => perps.advance(seconds),
+      () => this.#market.checkpoint(),
+    );
     for (const [name, balances] of Object.entries(scenario.traders ?? {})) {
       this.#traders.set(name, perps.createTrader(name, balances));
     }
@@ -336,7 +345,11 @@ class WorldDriver implements Driver<WorldStep> {
     /** Present when the scenario simulates trading (crowds or paths). */
     private readonly market: WorldSimulation | null,
   ) {
-    this.#timeline = new Timeline(world.fork, (seconds) => world.fork.advance(seconds));
+    this.#timeline = new Timeline(
+      world.fork,
+      (seconds) => world.fork.advance(seconds),
+      () => this.market?.checkpoint(),
+    );
   }
 
   static async create(fork: Fork, scenario: WorldScenario, values: Record<string, unknown>): Promise<WorldDriver> {
@@ -395,15 +408,7 @@ class WorldDriver implements Driver<WorldStep> {
         const { do: _, stake, enter, exit, ...rest } = step;
         const sim = this.#simulation();
         const price = step.side === 'YES' ? sim.maker.fairPrice() : 1 - sim.maker.fairPrice();
-        const summary = sim.addCrowd({
-          ...rest,
-          sizeUsd: stake,
-          enter: enter && {
-            ...thresholdEntry(enter.when, price),
-            over: enter.over === undefined ? undefined : parseDuration(enter.over),
-          },
-          exit: exit && exitRules(exit),
-        });
+        const summary = sim.addCrowd({ ...rest, sizeUsd: stake, ...crowdBehaviour(enter, exit, price) });
         return {
           crowd: summary.name,
           side: summary.side,
@@ -488,13 +493,23 @@ class WorldDriver implements Driver<WorldStep> {
 /** A scenario crowd step in the simulation's units: prices, fractions and seconds. */
 function crowdSpec(step: Omit<Extract<PerpsStep, { do: 'crowd' }>, 'do'>, price: number): CrowdSpec {
   const { enter, exit, ...rest } = step;
+  return { ...rest, ...crowdBehaviour(enter, exit, price) };
+}
+
+type CrowdStep = Extract<PerpsStep | WorldStep, { do: 'crowd' }>;
+
+/** When a crowd enters and leaves, from the scenario's relative terms and the price now. */
+function crowdBehaviour(enter: CrowdStep['enter'], exit: CrowdStep['exit'], price: number) {
   return {
-    ...rest,
     enter: enter && {
       ...thresholdEntry(enter.when, price),
       over: enter.over === undefined ? undefined : parseDuration(enter.over),
     },
-    exit: exit && exitRules(exit),
+    exit: exit && {
+      takeProfit: exit.takeProfit === undefined ? undefined : parsePercent(exit.takeProfit),
+      stopLoss: exit.stopLoss === undefined ? undefined : parsePercent(exit.stopLoss),
+      after: exit.after === undefined ? undefined : parseDuration(exit.after),
+    },
   };
 }
 
@@ -503,14 +518,6 @@ function thresholdEntry(when: string | undefined, price: number): { below?: numb
   if (when === undefined) return {};
   const threshold = applyChange(price, when);
   return when.startsWith('-') ? { below: threshold } : { above: threshold };
-}
-
-function exitRules(exit: { takeProfit?: string; stopLoss?: string; after?: string | number }) {
-  return {
-    takeProfit: exit.takeProfit === undefined ? undefined : parsePercent(exit.takeProfit),
-    stopLoss: exit.stopLoss === undefined ? undefined : parsePercent(exit.stopLoss),
-    after: exit.after === undefined ? undefined : parseDuration(exit.after),
-  };
 }
 
 /** A World path report without its per-tick rows (those are kept in `values`). */

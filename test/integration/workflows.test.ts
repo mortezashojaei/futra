@@ -119,6 +119,29 @@ describe.skipIf(!canPrepare(JLP))('scenarios and backtests on Jupiter Perps', ()
     expect(degens?.pnlUsd).toBeCloseTo(-(degens?.collateralUsd ?? 0), 6);
   });
 
+  it('restoring a snapshot puts the crowds back with the market', async () => {
+    const report = await runScenario(
+      {
+        name: 'crash, then go back and rally',
+        protocol: 'jupiter-perps',
+        steps: [
+          { do: 'crowd', name: 'degens', traders: 4, market: 'SOL', side: 'long', sizeUsd: 5_000, leverage: 80 },
+          { do: 'snapshot', name: 'before' },
+          { do: 'path', market: 'SOL', change: '-5%', over: '1h', every: '10m' },
+          { do: 'expectCrowd', crowd: 'degens', metric: 'liquidated', min: 4 },
+          { do: 'restore', name: 'before' },
+          { do: 'expectCrowd', crowd: 'degens', metric: 'liquidated', max: 0 },
+          { do: 'expectCrowd', crowd: 'degens', metric: 'open', min: 4 },
+          // The keeper still watches the restored positions.
+          { do: 'path', market: 'SOL', change: '-5%', over: '1h', every: '10m' },
+          { do: 'expectCrowd', crowd: 'degens', metric: 'liquidated', min: 4 },
+        ],
+      },
+      Fork.fromSnapshot(base),
+    );
+    expect(report.steps.filter((s) => !s.ok)).toEqual([]);
+  });
+
   it('CLI: prints a path timeline and the crowds', async () => {
     const io = capture();
     const scenario = {

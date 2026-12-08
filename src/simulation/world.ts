@@ -116,7 +116,7 @@ export interface WorldPathReport {
 }
 
 export class WorldSimulation {
-  readonly #crowds = new Map<string, Crowd>();
+  #crowds = new Map<string, Crowd>();
   readonly #start: { cash: number; YES: number; NO: number };
 
   constructor(readonly maker: WorldMaker) {
@@ -125,6 +125,17 @@ export class WorldSimulation {
 
   get fork() {
     return this.maker.fork;
+  }
+
+  /**
+   * Remember who holds what, to go back to along with a fork snapshot: the returned function puts
+   * the crowds back as they are now. It can be called again.
+   */
+  checkpoint(): () => void {
+    const saved = copyCrowds(this.#crowds);
+    return () => {
+      this.#crowds = copyCrowds(saved);
+    };
   }
 
   /** Add a crowd; traders whose entry is due and whose condition holds buy now. */
@@ -247,6 +258,7 @@ export class WorldSimulation {
         );
         if (!reason) continue;
         const held = this.maker.balances(m.trader)[spec.side];
+        if (held <= 0) continue; // paid out at resolution
         const trade = this.maker.sell(m.trader, spec.side, held);
         const refusal = makerRefusal(trade.result);
         if (refusal) {
@@ -273,7 +285,7 @@ export class WorldSimulation {
         m.trader = this.maker.createTrader(`${spec.name}#${m.index}`, m.sizeUsd);
         m.stake = m.sizeUsd;
         const trade = this.maker.buy(m.trader, spec.side, m.sizeUsd);
-        const refusal = makerRefusal(trade.result);
+        const refusal = makerRefusal(trade.result) ?? (trade.tokens > 0 ? null : 'nothing filled');
         if (refusal) {
           m.status = 'refused';
           m.refusal = refusal;
@@ -306,4 +318,9 @@ export class WorldSimulation {
       makerNo: inventory.NO,
     };
   }
+}
+
+/** A copy that shares nothing mutable with `crowds` (traders are immutable). */
+function copyCrowds(crowds: Map<string, Crowd>): Map<string, Crowd> {
+  return new Map([...crowds].map(([name, c]) => [name, { spec: c.spec, members: c.members.map((m) => ({ ...m })) }]));
 }

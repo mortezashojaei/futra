@@ -145,11 +145,22 @@ export interface PathReport {
 }
 
 export class PerpsSimulation {
-  readonly #crowds = new Map<string, Crowd>();
-  readonly #watched = new Map<string, Watched>();
-  readonly #liquidations: LiquidationEvent[] = [];
+  #crowds = new Map<string, Crowd>();
+  #watched = new Map<string, Watched>();
+  #liquidations: LiquidationEvent[] = [];
 
   constructor(readonly perps: JupiterPerps) {}
+
+  /**
+   * Remember who holds what, to go back to along with a fork snapshot: the returned function puts
+   * the crowds, watched positions and liquidations back as they are now. It can be called again.
+   */
+  checkpoint(): () => void {
+    const saved = copyState({ crowds: this.#crowds, watched: this.#watched, liquidations: this.#liquidations });
+    return () => {
+      ({ crowds: this.#crowds, watched: this.#watched, liquidations: this.#liquidations } = copyState(saved));
+    };
+  }
 
   /**
    * Add a crowd. Traders whose entry is due and whose price condition holds enter now; the rest
@@ -445,6 +456,27 @@ export class PerpsSimulation {
     for (const c of this.perps.custodies()) result[c.symbol] = this.perps.utilisation(c.symbol);
     return result;
   }
+}
+
+interface State {
+  crowds: Map<string, Crowd>;
+  watched: Map<string, Watched>;
+  liquidations: LiquidationEvent[];
+}
+
+/** A copy that shares nothing mutable with `state` (traders and addresses are immutable). */
+function copyState(state: State): State {
+  const copies = new Map<Member, Member>();
+  const copy = (m: Member) => {
+    const c = { ...m };
+    copies.set(m, c);
+    return c;
+  };
+  return {
+    crowds: new Map([...state.crowds].map(([name, c]) => [name, { spec: c.spec, members: c.members.map(copy) }])),
+    watched: new Map([...state.watched].map(([key, w]) => [key, { ...w, member: w.member && copies.get(w.member) }])),
+    liquidations: [...state.liquidations],
+  };
 }
 
 function isoTime(unixSeconds: bigint): string {
