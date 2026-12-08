@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+
 ### Added
 
 - Market simulation in scenarios. `crowd` adds traders who follow one rule: side, size and leverage
