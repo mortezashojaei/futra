@@ -1,6 +1,6 @@
 {
   "name": "futra",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Fork live Solana markets into an in-process SVM and run their original programs: Jupiter Perps and World prediction markets, with provenance, snapshots, scenarios, market simulation and backtests.",
   "keywords": [
     "solana",
