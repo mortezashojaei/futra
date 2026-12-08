@@ -20,10 +20,10 @@ One engine, five ways in:
 
 <p align="center">
   <a href="https://github.com/mortezashojaei/futra/raw/main/media/futra-demo.mp4">
-    <img src="https://raw.githubusercontent.com/mortezashojaei/futra/main/media/futra-demo.gif" alt="Futra in 30 seconds: the exact liquidation price of a live Jupiter Perps position, settling a live World prediction market, and a reproducible scenario" width="100%">
+    <img src="https://raw.githubusercontent.com/mortezashojaei/futra/main/media/futra-demo.gif" alt="Futra in 60 seconds: a simulated SOL crash liquidates 153 positions through Jupiter's program; World's program would refuse 76 of 302 winners until their accounts exist; World's market maker hits its limit and stands to lose $79,535; five ways to use Futra" width="100%">
   </a>
   <br>
-  <sub>30 seconds of real output · <a href="https://github.com/mortezashojaei/futra/raw/main/media/futra-demo.mp4">full-quality video</a></sub>
+  <sub>60 seconds, drawn from real Futra runs · <a href="https://github.com/mortezashojaei/futra/raw/main/media/futra-demo.mp4">full-quality video</a></sub>
 </p>
 
 Futra supports **[Jupiter Perpetuals](https://jup.ag/perps)** (the JLP pool) and
