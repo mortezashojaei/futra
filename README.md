@@ -170,6 +170,10 @@ const ifNo = fork.sandbox(() => market.settle('NO'));
 ifYes.solvent;                                            // vault covers every winning token
 ifYes.refused;                                            // [{ reason, wallets, amount }]
 ifYes.refusals;                                           // [{ user, reason, amount }], one per wallet
+
+const fixed = fork.sandbox(() => market.settle('YES', { createCashAccounts: true }));
+fixed.cashAccountsCreated;                                // missing CASH accounts created before payouts
+fixed.cashAccountRent;                                    // SOL spent on their rent
 ```
 
 ### Design
