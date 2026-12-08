@@ -10,6 +10,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - `futra backtest` compares the strategy with holding the starting balances, and
   `BacktestResult.holdValueUsd` gives that baseline. The wallet change alone mostly showed the price
   move of the idle half of the capital.
+- `futra backtest` reports max drawdown against holding the starting balances, in USD
+  (`BacktestResult.maxDrawdownVsHoldUsd`). The percentage drawdown of the whole wallet
+  (`maxDrawdownEstimate`, still in the result) was mostly the price move of the idle capital:
+  -8.29% versus -$141.57 for the README example.
 - `futra world markets --settle`: settles each listed market YES and NO on the fork and reports,
   per outcome, the wallets and CASH the program refuses to pay. On the 10 largest live markets at
   slot 478880559 it refuses winners in 9 if YES wins (158 wallets, 8,247.40 CASH). The MCP

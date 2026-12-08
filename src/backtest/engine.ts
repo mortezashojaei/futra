@@ -65,7 +65,14 @@ export interface BacktestResult {
   holdValueUsd: number;
   /** ESTIMATE per bar: wallet + collateral + linear unrealised PnL, fees excluded. */
   equityEstimateUsd: number[];
+  /** Largest fall of `equityEstimateUsd` from its peak, as a fraction. Includes the price moves of idle capital. */
   maxDrawdownEstimate: number;
+  /**
+   * ESTIMATE: largest fall, in USD, of (equity estimate - holding the starting balances) from its
+   * peak, starting at 0 before the first bar. Only what the strategy did counts; a strategy that
+   * never trades has 0.
+   */
+  maxDrawdownVsHoldUsd: number;
   /** What is and is not real about this result. */
   notes: string[];
 }
@@ -83,6 +90,7 @@ export async function runBacktest(options: BacktestOptions): Promise<BacktestRes
   const trader = perps.createTrader('backtest', options.initial ?? { USDC: 10_000 });
   const events: TradeEvent[] = [];
   const equity: number[] = [];
+  const vsHold: number[] = [];
   let address: PublicKey | null = null;
 
   // SOL longs pay out unwrapped lamports, and account rent is paid from (and refunded to) the
@@ -96,6 +104,7 @@ export async function runBacktest(options: BacktestOptions): Promise<BacktestRes
   };
   const walletUsd = () => valueUsd((symbol) => perps.balance(trader, symbol), lamports() - rentFloat);
   const initialBalances = new Map(perps.custodies().map((c) => [c.symbol, perps.balance(trader, c.symbol)]));
+  const holdUsd = () => valueUsd((symbol) => initialBalances.get(symbol) ?? 0, 0n);
   const current = (): Position | null => {
     if (!address) return null;
     const p = perps.position(address);
@@ -170,7 +179,9 @@ export async function runBacktest(options: BacktestOptions): Promise<BacktestRes
 
     const p = current();
     const unrealised = p ? p.sizeUsd * (bar.close / p.entryPrice - 1) * (p.side === 'long' ? 1 : -1) : 0;
-    equity.push(walletUsd() + (p ? p.collateralUsd + unrealised : 0));
+    const value = walletUsd() + (p ? p.collateralUsd + unrealised : 0);
+    equity.push(value);
+    vsHold.push(value - holdUsd());
   }
 
   const last = bars[bars.length - 1] as Bar;
@@ -185,9 +196,10 @@ export async function runBacktest(options: BacktestOptions): Promise<BacktestRes
     realisedPnlUsd: events.reduce((sum, e) => sum + (e.receivedUsd ?? 0) - (e.costUsd ?? 0), 0),
     startValueUsd,
     endValueUsd: walletUsd(),
-    holdValueUsd: valueUsd((symbol) => initialBalances.get(symbol) ?? 0, 0n),
+    holdValueUsd: holdUsd(),
     equityEstimateUsd: equity,
     maxDrawdownEstimate: maxDrawdown(equity),
+    maxDrawdownVsHoldUsd: maxFallUsd([0, ...vsHold]),
     notes: [
       'Opens, closes and liquidations were executed by the original Jupiter Perps program.',
       "Oracle prices come from the supplied bars (synthetic inputs), not from Jupiter's oracle history.",
@@ -204,6 +216,17 @@ function maxDrawdown(series: readonly number[]): number {
   for (const value of series) {
     peak = Math.max(peak, value);
     if (peak > 0) worst = Math.max(worst, (peak - value) / peak);
+  }
+  return worst;
+}
+
+/** Largest fall of `series` from a previous peak, in the series' own units. */
+export function maxFallUsd(series: readonly number[]): number {
+  let peak = Number.NEGATIVE_INFINITY;
+  let worst = 0;
+  for (const value of series) {
+    peak = Math.max(peak, value);
+    worst = Math.max(worst, peak - value);
   }
   return worst;
 }

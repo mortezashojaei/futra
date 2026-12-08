@@ -89,6 +89,7 @@ describe.skipIf(!canPrepare(JLP))('scenarios and backtests on Jupiter Perps', ()
     });
     expect(idle.holdValueUsd).toBeCloseTo(1000 + 10 * last, 6);
     expect(idle.endValueUsd).toBeCloseTo(idle.holdValueUsd, 6);
+    expect(idle.maxDrawdownVsHoldUsd).toBeCloseTo(0, 6);
     expect(idle.startValueUsd).toBeCloseTo(1000 + 10 * (bars[0] as { close: number }).close, 6);
   });
 

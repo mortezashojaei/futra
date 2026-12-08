@@ -6,7 +6,7 @@ import { type Bar, runBacktest, type Strategy } from '../../backtest/engine.js';
 import { FutraError } from '../../core/errors.js';
 import { JupiterPerps } from '../../protocols/jupiter-perps/index.js';
 import type { CliContext } from '../context.js';
-import { formatPercent, formatPrice, formatUsd } from '../output.js';
+import { formatPrice, formatUsd } from '../output.js';
 
 interface BacktestFlags {
   market: string;
@@ -64,7 +64,7 @@ export function registerBacktest(program: Command, cli: CliContext): void {
         }
         const pnl = result.realisedPnlUsd;
         cli.print(
-          `\nrealised PnL ${cli.style(pnl >= 0 ? 'green' : 'red', formatUsd(pnl))} · max drawdown (estimate) ${formatPercent(-result.maxDrawdownEstimate)}`,
+          `\nrealised PnL ${cli.style(pnl >= 0 ? 'green' : 'red', formatUsd(pnl))} · max drawdown vs holding (estimate) ${formatUsd(-result.maxDrawdownVsHoldUsd)}`,
         );
         const vsHold = result.endValueUsd - result.holdValueUsd;
         cli.print(

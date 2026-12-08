@@ -403,14 +403,16 @@ The program executes every open, close and liquidation. Bars come from three sou
 
 The result separates realised PnL, which comes from the actual token flows, from estimated
 mark-to-market equity. It also compares the final wallet with holding the starting balances, which
-removes the price move of the capital the strategy left idle. The synthetic path starts at the
+removes the price move of the capital the strategy left idle. The drawdown is measured the same way:
+the largest fall of (estimated equity minus holding) from its peak, so a strategy that never trades
+has none. The synthetic path starts at the
 snapshot's oracle price, so the figures below are for the snapshot they came from:
 
 ```
 $ futra --snapshot jlp.fsnap backtest examples/strategies/sma-crossover.mjs --bars 336
 SOL · 336 bars · 46 trades · 0 liquidations
 ...
-realised PnL -$47.23 · max drawdown (estimate) -8.29%
+realised PnL -$47.23 · max drawdown vs holding (estimate) -$141.57
 wallet $20,000.00 → $20,992.10; holding the starting balances: $21,069.13
 strategy vs holding -$77.02
 ```

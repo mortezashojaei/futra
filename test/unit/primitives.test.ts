@@ -1,5 +1,6 @@
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
+import { maxFallUsd } from '../../src/backtest/engine.js';
 import { ProgramErrorDecoder } from '../../src/core/errors.js';
 import {
   decodeSnapshot,
@@ -120,5 +121,14 @@ describe('synthetic price paths', () => {
     expect(syntheticPath({ start: 100, bars: 50, seed: 3 })).toEqual(a);
     expect(syntheticPath({ start: 100, bars: 50, seed: 4 })).not.toEqual(a);
     for (const bar of a) expect(bar.low as number).toBeLessThanOrEqual(bar.close);
+  });
+});
+
+describe('maxFallUsd', () => {
+  it('is the largest fall from a previous peak', () => {
+    expect(maxFallUsd([0, 50, -30, 20, 10])).toBe(80);
+    expect(maxFallUsd([0, -10, -40])).toBe(40);
+    expect(maxFallUsd([0, 5, 10])).toBe(0);
+    expect(maxFallUsd([])).toBe(0);
   });
 });
