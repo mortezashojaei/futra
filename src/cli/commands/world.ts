@@ -29,6 +29,7 @@ export function registerWorld(program: Command, cli: CliContext): void {
           table(listings, [
             { header: 'MARKET', value: (l) => l.market.toBase58() },
             { header: 'YES SUPPLY', value: (l) => formatNumber(l.yesSupply), align: 'right' },
+            { header: 'TITLE', value: (l) => l.title ?? '' },
           ]),
         );
       });
@@ -55,6 +56,7 @@ export function registerWorld(program: Command, cli: CliContext): void {
           { header: 'YES SUPPLY', value: (r) => formatNumber(r.yesSupply), align: 'right' },
           { header: 'IF YES WINS', value: (r) => (r.error ? `failed: ${r.error}` : outcomeCell(cli, r.yes)) },
           { header: 'IF NO WINS', value: (r) => (r.error ? '' : outcomeCell(cli, r.no)) },
+          { header: 'TITLE', value: (r) => r.title ?? '' },
         ]),
       );
       const settled = rows.filter((r) => !r.error);
@@ -97,6 +99,7 @@ export function registerWorld(program: Command, cli: CliContext): void {
       const holders = market.holders();
       cli.output({ slot: market.fork.forkSlot, ...s, holders }, () => {
         const status = s.resolved ? `resolved, ${s.outcomeBps / 100}% YES` : 'unresolved';
+        if (s.title) cli.print(cli.style('bold', s.title));
         cli.print(
           `${cli.style('bold', address)} · ${s.group ? `group ${s.group.toBase58()}` : 'standalone'} · ${status}`,
         );
@@ -134,8 +137,10 @@ export function registerWorld(program: Command, cli: CliContext): void {
         const reports = outcomes.map((outcome) =>
           market.fork.sandbox(() => market.settle(outcome, { createCashAccounts })),
         );
-        cli.output({ slot: market.fork.forkSlot, reports }, () => {
+        const { title } = market.state();
+        cli.output({ slot: market.fork.forkSlot, title, reports }, () => {
           const group = market.group ? ` (group ${market.group.toBase58()})` : '';
+          if (title) cli.print(cli.style('bold', title));
           cli.print(`${cli.style('bold', address)}${group} · slot ${market.fork.forkSlot}`);
           for (const r of reports) {
             cli.print(`\n${describeSettlement(cli, r)}`);

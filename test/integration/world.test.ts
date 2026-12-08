@@ -54,6 +54,7 @@ describe.skipIf(!canPrepare(CACHE, { needsGpa: true }))('World prediction market
     expect(s.resolved).toBe(false);
     expect(s.yesSupply).toBeGreaterThan(0);
     expect(s.vaultCash).toBeGreaterThan(0);
+    expect(s.title).toMatch(/\S/);
     const holders = world.holders();
     expect(holders.length).toBeGreaterThan(0);
     expect(holders.reduce((sum, h) => sum + (h.side === 'YES' ? h.amount : 0), 0)).toBeCloseTo(s.yesSupply, 4);

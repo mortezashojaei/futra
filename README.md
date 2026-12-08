@@ -162,47 +162,48 @@ live state, about 4 seconds per market:
 
 ```
 $ futra world markets -n 10 --settle
-  MARKET                                         YES SUPPLY   IF YES WINS                        IF NO WINS
-  HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz    16,930.04   76 wallets refused 3,865.55 CASH   no wallet winners
-  DUrcsasbw3PqDhTSf7oLjDJYiMdn1p3LyMeWKCY9fQKF    12,399.58   30 wallets refused 1,827.14 CASH   no wallet winners
-  FiBLuQ1rDZ85t9TCUne1Tv12qQonTrLRAx71uPq1UGQU    11,110.59   6 wallets refused 190.96 CASH      no wallet winners
-  4QcPgq6bjN5kQcvDNSzpdPUepG8ZCyGZ6vM1W5NbmYFx    10,754.10   8 wallets refused 582.55 CASH      no wallet winners
-  BhiSbf98jTCRbswe3aYfacUEapdfsVeMhNTajjMtqQfc    10,500.46   13 wallets refused 240.30 CASH     1 wallet refused 0.30 CASH
-  2GFfEN4ejf26RPJSGKSqbMarpKuis2YmvPkbHdYxKSQM    10,421.40   all 15 wallets paid                no wallet winners
-  FAGbCPhaif2mRSsMkKKS7cSR9aDoSki1kR4iiSBmostM     8,824.00   3 wallets refused 145.22 CASH      all 2 wallets paid
-  56C2ECq9bfq6wJz78zvJEn3LLaRkYfafubbZYrhnp6n6     6,543.34   7 wallets refused 905.71 CASH      no wallet winners
-  AD5gocY83tyHAJuDW19yHuYLYXF6w1T6aDuWrnqPybzL     6,001.55   8 wallets refused 404.49 CASH      no wallet winners
-  475kwp2bAsbwg3RrmSJUJVuHxsbvmb43umfkzWAxtZXh     5,878.46   7 wallets refused 85.46 CASH       no wallet winners
+  MARKET                                         YES SUPPLY   IF YES WINS                        IF NO WINS                   TITLE
+  HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz    16,930.04   76 wallets refused 3,865.55 CASH   no wallet winners            Alexander Albon wins DC26
+  DUrcsasbw3PqDhTSf7oLjDJYiMdn1p3LyMeWKCY9fQKF    12,399.58   30 wallets refused 1,827.14 CASH   no wallet winners            Byron Donalds (Yes)
+  FiBLuQ1rDZ85t9TCUne1Tv12qQonTrLRAx71uPq1UGQU    11,110.59   6 wallets refused 190.96 CASH      no wallet winners            Max Verstappen wins DC26
+  4QcPgq6bjN5kQcvDNSzpdPUepG8ZCyGZ6vM1W5NbmYFx    10,754.10   8 wallets refused 582.55 CASH      no wallet winners            McLaren wins CC26
+  BhiSbf98jTCRbswe3aYfacUEapdfsVeMhNTajjMtqQfc    10,500.46   13 wallets refused 240.30 CASH     1 wallet refused 0.30 CASH   Lewis Hamilton wins DC26
+  2GFfEN4ejf26RPJSGKSqbMarpKuis2YmvPkbHdYxKSQM    10,491.01   all 16 wallets paid                no wallet winners            No change (Yes)
+  FAGbCPhaif2mRSsMkKKS7cSR9aDoSki1kR4iiSBmostM     8,824.00   3 wallets refused 145.22 CASH      all 2 wallets paid           Donald Trump (Yes)
+  56C2ECq9bfq6wJz78zvJEn3LLaRkYfafubbZYrhnp6n6     6,543.34   7 wallets refused 905.71 CASH      no wallet winners            George Russell wins DC26
+  6GPQnxyvomtzzE4HZ4rBiMczu4ysXzaoNn2kuumChyo2     6,192.32   4 wallets refused 406.82 CASH      all 1 wallet paid            Paris Saint-Germain (Yes)
+  AD5gocY83tyHAJuDW19yHuYLYXF6w1T6aDuWrnqPybzL     6,001.55   8 wallets refused 404.49 CASH      no wallet winners            Alpine wins CC26
 
-if YES wins: the program refuses winners in 9 of 10 markets, 158 wallets and 8,247.40 CASH in all
+if YES wins: the program refuses winners in 9 of 10 markets, 155 wallets and 8,568.76 CASH in all
 if NO wins: the program refuses winners in 1 of 10 markets, 1 wallet and 0.30 CASH in all
-slot 478880559
+slot 479023452
 each market resolved and paid out on the local fork only; `world settle <market> --refused` names the wallets
 ```
 
 `no wallet winners` means every winning token is held by a program account, such as World's
-market maker, which the operator does not push payouts to.
+market maker, which the operator does not push payouts to. `TITLE` is the YES token's name as World set
+it in the mint's metadata; some name only the outcome (`Byron Donalds (Yes)`), not the question.
 
 With `--create-cash-accounts`, each refused winner's missing CASH account is created and the
 payout sent again, and the program then pays every winner in all 10:
 
 ```
 $ futra world markets -n 10 --settle --create-cash-accounts
-  MARKET                                         YES SUPPLY   IF YES WINS                                  IF NO WINS
-  HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz    16,930.04   all 302 wallets paid · 76 accounts created   no wallet winners
-  DUrcsasbw3PqDhTSf7oLjDJYiMdn1p3LyMeWKCY9fQKF    12,399.58   all 155 wallets paid · 30 accounts created   no wallet winners
-  FiBLuQ1rDZ85t9TCUne1Tv12qQonTrLRAx71uPq1UGQU    11,110.59   all 45 wallets paid · 6 accounts created     no wallet winners
-  4QcPgq6bjN5kQcvDNSzpdPUepG8ZCyGZ6vM1W5NbmYFx    10,754.10   all 48 wallets paid · 8 accounts created     no wallet winners
-  BhiSbf98jTCRbswe3aYfacUEapdfsVeMhNTajjMtqQfc    10,500.46   all 120 wallets paid · 13 accounts created   all 2 wallets paid · 1 account created
-  2GFfEN4ejf26RPJSGKSqbMarpKuis2YmvPkbHdYxKSQM    10,421.40   all 15 wallets paid                          no wallet winners
-  FAGbCPhaif2mRSsMkKKS7cSR9aDoSki1kR4iiSBmostM     8,824.00   all 22 wallets paid · 3 accounts created     all 2 wallets paid
-  56C2ECq9bfq6wJz78zvJEn3LLaRkYfafubbZYrhnp6n6     6,543.34   all 69 wallets paid · 7 accounts created     no wallet winners
-  AD5gocY83tyHAJuDW19yHuYLYXF6w1T6aDuWrnqPybzL     6,001.55   all 65 wallets paid · 8 accounts created     no wallet winners
-  475kwp2bAsbwg3RrmSJUJVuHxsbvmb43umfkzWAxtZXh     5,878.46   all 57 wallets paid · 7 accounts created     no wallet winners
+  MARKET                                         YES SUPPLY   IF YES WINS                                  IF NO WINS                               TITLE
+  HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz    16,930.04   all 302 wallets paid · 76 accounts created   no wallet winners                        Alexander Albon wins DC26
+  DUrcsasbw3PqDhTSf7oLjDJYiMdn1p3LyMeWKCY9fQKF    12,399.58   all 155 wallets paid · 30 accounts created   no wallet winners                        Byron Donalds (Yes)
+  FiBLuQ1rDZ85t9TCUne1Tv12qQonTrLRAx71uPq1UGQU    11,110.59   all 45 wallets paid · 6 accounts created     no wallet winners                        Max Verstappen wins DC26
+  4QcPgq6bjN5kQcvDNSzpdPUepG8ZCyGZ6vM1W5NbmYFx    10,754.10   all 48 wallets paid · 8 accounts created     no wallet winners                        McLaren wins CC26
+  BhiSbf98jTCRbswe3aYfacUEapdfsVeMhNTajjMtqQfc    10,500.46   all 120 wallets paid · 13 accounts created   all 2 wallets paid · 1 account created   Lewis Hamilton wins DC26
+  2GFfEN4ejf26RPJSGKSqbMarpKuis2YmvPkbHdYxKSQM    10,491.01   all 16 wallets paid                          no wallet winners                        No change (Yes)
+  FAGbCPhaif2mRSsMkKKS7cSR9aDoSki1kR4iiSBmostM     8,824.00   all 22 wallets paid · 3 accounts created     all 2 wallets paid                       Donald Trump (Yes)
+  56C2ECq9bfq6wJz78zvJEn3LLaRkYfafubbZYrhnp6n6     6,543.34   all 69 wallets paid · 7 accounts created     no wallet winners                        George Russell wins DC26
+  6GPQnxyvomtzzE4HZ4rBiMczu4ysXzaoNn2kuumChyo2     6,192.32   all 168 wallets paid · 4 accounts created    all 1 wallet paid                        Paris Saint-Germain (Yes)
+  AD5gocY83tyHAJuDW19yHuYLYXF6w1T6aDuWrnqPybzL     6,001.55   all 65 wallets paid · 8 accounts created     no wallet winners                        Alpine wins CC26
 
-if YES wins: the program refuses winners in 0 of 10 markets, after creating 158 missing CASH accounts (0.24319992 SOL rent)
+if YES wins: the program refuses winners in 0 of 10 markets, after creating 155 missing CASH accounts (0.23858220 SOL rent)
 if NO wins: the program refuses winners in 0 of 10 markets, after creating 1 missing CASH account (0.00153924 SOL rent)
-slot 478896402
+slot 479023675
 each market resolved and paid out on the local fork only; `world settle <market> --refused` names the wallets
 ```
 

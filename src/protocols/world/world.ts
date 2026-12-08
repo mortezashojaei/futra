@@ -10,6 +10,7 @@ import { type AddressLike, readPublicKey, toPublicKey } from '../../core/address
 import { fromBaseUnits, toBaseUnits } from '../../core/amount.js';
 import { FutraError, UnsupportedError } from '../../core/errors.js';
 import type { Fork } from '../../core/fork.js';
+import { readTokenMetadataName } from '../../core/token2022.js';
 import type { TransactionResult } from '../../core/transaction.js';
 import {
   ACCOUNT,
@@ -32,6 +33,8 @@ export type Outcome = OutcomeSide | number;
 
 export interface MarketState {
   address: PublicKey;
+  /** What the market is about: the YES token's name as World set it (Token-2022 metadata); null if the mint has none. */
+  title: string | null;
   operator: PublicKey;
   cashMint: PublicKey;
   yesMint: PublicKey;
@@ -101,6 +104,8 @@ export interface SettlementReport {
 
 export interface MarketListing {
   market: PublicKey;
+  /** The YES token's name, as in `MarketState.title`. */
+  title: string | null;
   yesMint: PublicKey;
   yesSupply: number;
 }
@@ -177,10 +182,19 @@ export class World {
         const supply = supplies[j]?.data;
         const yesMint = mints[j];
         if (!supply || supply.length < 8 || !yesMint) return;
-        listings.push({ market: pubkey, yesMint, yesSupply: toCash(supply.readBigUInt64LE(0)) });
+        listings.push({ market: pubkey, title: null, yesMint, yesSupply: toCash(supply.readBigUInt64LE(0)) });
       });
     }
-    return listings.sort((a, b) => b.yesSupply - a.yesSupply).slice(0, limit);
+    const top = listings.sort((a, b) => b.yesSupply - a.yesSupply).slice(0, limit);
+    for (let i = 0; i < top.length; i += 100) {
+      const batch = top.slice(i, i + 100);
+      const mints = await fork.query((rpc) => rpc.getMultipleAccountsInfo(batch.map((l) => l.yesMint)));
+      batch.forEach((l, j) => {
+        const data = mints[j]?.data;
+        l.title = data ? readTokenMetadataName(data) : null;
+      });
+    }
+    return top;
   }
 
   /** A simulated standalone resolve is refused with `MarketIsGroupMember` for markets in a group. */
@@ -223,8 +237,10 @@ export class World {
       : readPublicKey(data, MARKET.vault);
     const yesMint = readPublicKey(data, MARKET.yesMint);
     const noMint = readPublicKey(data, MARKET.noMint);
+    const yesMintAccount = this.fork.getAccount(yesMint);
     return {
       address: this.market,
+      title: yesMintAccount ? readTokenMetadataName(yesMintAccount.data) : null,
       operator: readPublicKey(data, MARKET.operator),
       cashMint: readPublicKey(data, MARKET.cashMint),
       yesMint,

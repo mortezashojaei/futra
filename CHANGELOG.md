@@ -7,6 +7,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `futra world markets`, `world market` and `world settle` show each market's title: the YES
+  token's name from its Token-2022 metadata (`title` in `--json`, `MarketState.title`,
+  `MarketListing.title`), so a market can be recognised without opening its address.
 - `--price TOKEN=PRICE` or `TOKEN=±N%` (repeatable) on `futra perps position`, `positions` and
   `recent`: oracle, distance, fee time and the close payout are computed at that price; liquidation
   prices stay at mainnet prices. `prices` in `--json` lists each set price next to mainnet's, and
