@@ -1,11 +1,22 @@
 # Futra
 
-**A flight simulator for Solana markets.**
+**Know what a live Solana market will do before it happens.**
 
-Futra copies a live market from mainnet onto your laptop: its real production program and its real
-state, down to every open position. Then you play out what could happen next. Crash the price,
-fast-forward a month, send in a thousand traders, resolve the bet. Every result is what the real
-program does, not what a model guesses it would do.
+Futra forks a live market (its production program and all of its state, down to every open
+position) into a fast local Solana VM. Then it supplies what a real market runs on: price oracles,
+keepers, operators, market makers and traders. Crash the price, fast-forward a month, send in a
+thousand traders, resolve the outcome. Every result is executed by the program itself, not
+estimated by a model.
+
+One engine, five ways in:
+
+| Use it from | To get |
+|---|---|
+| **Terminal** | Liquidation prices, payout checks and market simulations, one command each |
+| **CI and monitoring** | Scenarios with pass/fail checks; alerts exit `3` before a position or a payout goes wrong |
+| **Backtests** | Your strategy against the real program, with its fees, limits and liquidations |
+| **Your code** | A TypeScript library for bots, risk engines and dashboards |
+| **AI agents** | An MCP server: agents query markets, then write and run their own scenarios |
 
 <p align="center">
   <a href="https://github.com/mortezashojaei/futra/raw/main/media/futra-demo.mp4">
@@ -15,12 +26,12 @@ program does, not what a model guesses it would do.
   <sub>30 seconds of real output · <a href="https://github.com/mortezashojaei/futra/raw/main/media/futra-demo.mp4">full-quality video</a></sub>
 </p>
 
-```bash
-npx futra perps recent
-```
+Futra supports **[Jupiter Perpetuals](https://jup.ag/perps)** (the JLP pool) and
+**[World](https://world.xyz)** prediction markets. Try it with no setup:
 
-Futra works today with **[Jupiter Perpetuals](https://jup.ag/perps)** (the JLP pool) and
-**[World](https://world.xyz)** prediction markets.
+```bash
+npx futra perps recent      # live positions, each with the price the program liquidates it at
+```
 
 ## What you can find out
 
@@ -40,8 +51,7 @@ closing it now pays 17.7410 SOL ($1,064.41, +$552.64 against the collateral) aft
 
 ### Will this market pay its winners?
 
-Futra resolves a live prediction market on your machine and makes every payout through World's
-program.
+Futra resolves a live prediction market on a fork and makes every payout through World's program.
 
 ```
 $ futra world settle HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz
@@ -87,6 +97,22 @@ Prediction markets work the same way: crowds buy and sell through World's real m
 belief moves. In one run on the Albon market, the maker sold YES until it hit its limit and then
 refused every later buyer. It ended up facing a $79,535 loss if YES wins.
 
+### Does my strategy survive the real program?
+
+A strategy is a small JavaScript function. The backtest replays a price path through Jupiter's
+program, so every open, close, borrow fee and liquidation is the program's own:
+
+```
+$ futra --snapshot jlp.fsnap backtest examples/strategies/sma-crossover.mjs --bars 336
+SOL · 336 bars · 46 trades · 0 liquidations
+...
+wallet $20,000.00 → $20,992.10; holding the starting balances: $21,069.13
+strategy vs holding -$77.02
+```
+
+The wallet grew, but by $77 less than simply holding would have. The result counts every fee the
+program charged.
+
 ## Why not just use…
 
 - **A risk model or spreadsheet?** A model re-implements the protocol's math and drifts from it.
@@ -103,8 +129,7 @@ refused every later buyer. It ended up facing a $79,535 loss if YES wins.
 - **Risk teams and liquidity providers:** stress-test the pool with today's open positions.
 - **Prediction-market operators and market makers:** check a market will pay out before it
   resolves, and see your exposure if belief swings.
-- **Agents:** `futra mcp` gives an AI agent every command as a tool, including writing and running
-  scenarios.
+- **Agent builders:** give an AI agent a way to try a market before it acts in it.
 
 ## How it works
 
@@ -165,6 +190,12 @@ const perps = await JupiterPerps.load(new Fork());
 const trader = perps.createTrader('alice', { USDC: 1_000 });
 const { position } = perps.openPosition(trader, { market: 'SOL', side: 'short', sizeUsd: 1_000, collateral: 100 });
 perps.liquidationPrice(position);   // the program's answer, not a formula
+```
+
+For AI agents (Claude Code shown; other MCP clients run the same command):
+
+```bash
+claude mcp add futra -- npx futra mcp
 ```
 
 The [guide](docs/GUIDE.md) covers every command, the simulation, backtesting and the library, with
