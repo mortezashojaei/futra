@@ -15,5 +15,6 @@ export {
   type OpenPositionParams,
   type OpenPositionResult,
   type Position,
+  type RecentPositions,
   type Trader,
 } from './perps.js';

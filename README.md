@@ -30,11 +30,21 @@ did not come from mainnet is logged.
   - See which wallets the program would refuse to pay.
 
 ```
-$ futra perps position 2SLNSkFq6ogVFDwxWj3JTGXdYLBcRuowQq9omoE23dxp
-LONG BTC  $5,513.02 notional · $55.42 collateral · 99.5x
-entry 47,899.92 · oracle 47,987.86
-the program liquidates at 47,545.59 (-0.92% from the oracle)
+$ futra perps recent -t 10
+2 positions · last 10 pool transactions: 10 succeeded · slot 478808873
+
+  MARKET           SIZE   COLLATERAL       ENTRY      ORACLE   LIQUIDATES AT   DISTANCE   ADDRESS
+  SHORT BTC   $9,642.18       $68.08   46,914.76   46,784.44       47,121.39     +0.72%   GTBnNZ6wcPsaTgX6aohQjgwdy9hxUCZGKDnBTPYCkh6V
+  SHORT SOL   $1,977.60       $29.26     59.2264     59.1303         59.9424     +1.37%   D15mqrxsYzK4kc4H9WtR3qdHXnCdxAcScTDk5ByYR3Ko
+
+$ futra perps position GTBnNZ6wcPsaTgX6aohQjgwdy9hxUCZGKDnBTPYCkh6V
+SHORT BTC  $9,642.18 notional · $68.08 collateral · 141.6x
+entry 46,914.76 · oracle 46,789.64
+the program liquidates at 47,120.91 (+0.71% from the oracle)
 ```
+
+`perps recent` finds open positions in the pool's latest transactions, so it always has live ones to
+show. The addresses above will close eventually; run it to get current ones.
 
 ```
 $ futra world settle HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz
@@ -61,6 +71,8 @@ Futra forks from `https://api.mainnet-beta.solana.com` by default.
 
 - **Which RPC to use.** Some commands need an RPC that serves `getProgramAccounts`: World, and
   `perps positions`. Helius, for example, does. Set it with `FUTRA_RPC_URL`, or pass `--rpc`.
+  `perps recent` works on the public endpoint, which may rate-limit it; it reports how many
+  transactions it could not read.
 - **`.env` support.** The CLI reads a `.env` file in the working directory (see `.env.example`).
 - **Keys stay out of output.** RPC URLs are never printed with their API keys.
 
@@ -68,6 +80,7 @@ Futra forks from `https://api.mainnet-beta.solana.com` by default.
 
 ```bash
 futra perps markets                          # pool tokens and oracle prices
+futra perps recent                           # open positions from the latest pool transactions
 futra perps position <address>               # a live position and its liquidation price
 futra perps positions <wallet>               # all of a wallet's positions, with liquidation prices
 
@@ -152,7 +165,7 @@ ifYes.refused;                                            // [{ reason, wallets,
 | What-ifs | `sandbox(fn)` · `atomic(fn)` |
 | Snapshots | `snapshot()` · `restore(s)` · `save(path)` · `stateHash()` |
 | Audit | `provenanceOf(a)` · `syntheticWrites()` · `impersonations()` |
-| `JupiterPerps` | `load` · `markets` · `price` · `setPrice` · `advance` · `createTrader` · `openPosition` · `closePosition` · `liquidate` · `isLiquidatable` · `liquidationPrice` · `position` · `fetchPosition` · `fetchPositions` |
+| `JupiterPerps` | `load` · `markets` · `price` · `setPrice` · `advance` · `createTrader` · `openPosition` · `closePosition` · `liquidate` · `isLiquidatable` · `liquidationPrice` · `position` · `fetchPosition` · `fetchPositions` · `fetchRecentPositions` |
 | `World` | `load` · `listMarkets` · `state` · `holders` · `fetchHolders` · `createSyntheticHolder` · `resolve` · `redeem` · `settle` |
 
 ## Scenarios

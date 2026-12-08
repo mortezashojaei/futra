@@ -3,6 +3,14 @@
 All notable changes are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `futra perps recent` and `JupiterPerps.fetchRecentPositions()`: open positions found in the JLP
+  pool's latest transactions, with the program's liquidation prices. Needs no `getProgramAccounts`,
+  so it runs on the public endpoint.
+
 ## [0.1.0] - 2026-12-07
 
 First release.

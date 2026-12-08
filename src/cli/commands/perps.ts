@@ -1,4 +1,4 @@
-import type { Command } from 'commander';
+import { type Command, InvalidArgumentError } from 'commander';
 import { JupiterPerps, type Position } from '../../protocols/jupiter-perps/index.js';
 import type { CliContext } from '../context.js';
 import { formatPercent, formatPrice, formatUsd, table } from '../output.js';
@@ -55,28 +55,52 @@ export function registerPerps(program: Command, cli: CliContext): void {
           return;
         }
         cli.print(`${rows.length} position${rows.length === 1 ? '' : 's'} · slot ${jup.fork.forkSlot}\n`);
-        cli.print(
-          table(rows, [
-            { header: 'MARKET', value: (r) => `${r.side.toUpperCase()} ${r.market}` },
-            { header: 'SIZE', value: (r) => formatUsd(r.sizeUsd), align: 'right' },
-            { header: 'COLLATERAL', value: (r) => formatUsd(r.collateralUsd), align: 'right' },
-            { header: 'ENTRY', value: (r) => formatPrice(r.entryPrice), align: 'right' },
-            { header: 'ORACLE', value: (r) => formatPrice(r.oraclePrice), align: 'right' },
-            {
-              header: 'LIQUIDATES AT',
-              value: (r) => (r.liquidationPrice === null ? '—' : formatPrice(r.liquidationPrice)),
-              align: 'right',
-            },
-            {
-              header: 'DISTANCE',
-              value: (r) => (r.distance === null ? '—' : formatPercent(r.distance)),
-              align: 'right',
-            },
-            { header: 'ADDRESS', value: (r) => r.address },
-          ]),
-        );
+        cli.print(positionTable(rows));
       });
     });
+
+  perps
+    .command('recent')
+    .description('open positions touched by the latest Jupiter Perps transactions, with liquidation prices')
+    .option('-t, --transactions <count>', 'recent pool transactions to scan (1-1000)', parseTransactions, 20)
+    .option('--all', 'include closed position accounts')
+    .action(async (options: { transactions: number; all?: boolean }) => {
+      const { transactions } = options;
+      const jup = await JupiterPerps.load(await cli.fork());
+      const recent = await jup.fetchRecentPositions({ transactions });
+      const rows = recent.positions.filter((p) => options.all || p.open).map((p) => analyse(jup, p));
+      const { read, unread } = recent;
+      cli.output({ slot: jup.fork.forkSlot, transactions, read, unread, positions: rows }, () => {
+        const scanned = `last ${transactions} pool transactions: ${read + unread} succeeded${unread ? `, ${unread} not served by the RPC` : ''}`;
+        if (rows.length === 0) {
+          cli.print(`no ${options.all ? '' : 'open '}positions · ${scanned}`);
+          return;
+        }
+        cli.print(`${rows.length} position${rows.length === 1 ? '' : 's'} · ${scanned} · slot ${jup.fork.forkSlot}\n`);
+        cli.print(positionTable(rows));
+      });
+    });
+}
+
+function positionTable(rows: PositionRow[]): string {
+  return table(rows, [
+    { header: 'MARKET', value: (r) => `${r.side.toUpperCase()} ${r.market}` },
+    { header: 'SIZE', value: (r) => formatUsd(r.sizeUsd), align: 'right' },
+    { header: 'COLLATERAL', value: (r) => formatUsd(r.collateralUsd), align: 'right' },
+    { header: 'ENTRY', value: (r) => formatPrice(r.entryPrice), align: 'right' },
+    { header: 'ORACLE', value: (r) => formatPrice(r.oraclePrice), align: 'right' },
+    {
+      header: 'LIQUIDATES AT',
+      value: (r) => (r.liquidationPrice === null ? '—' : formatPrice(r.liquidationPrice)),
+      align: 'right',
+    },
+    {
+      header: 'DISTANCE',
+      value: (r) => (r.distance === null ? '—' : formatPercent(r.distance)),
+      align: 'right',
+    },
+    { header: 'ADDRESS', value: (r) => r.address },
+  ]);
 }
 
 interface PositionRow {
@@ -124,4 +148,11 @@ function describe(cli: CliContext, r: PositionRow): string {
       : `the program liquidates at ${cli.style('bold', formatPrice(r.liquidationPrice))} (${formatPercent(r.distance ?? 0)} from the oracle)`,
   );
   return lines.join('\n');
+}
+
+function parseTransactions(value: string): number {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > 1000)
+    throw new InvalidArgumentError(`expected a whole number from 1 to 1000, got "${value}"`);
+  return n;
 }

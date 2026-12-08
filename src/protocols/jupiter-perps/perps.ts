@@ -569,6 +569,51 @@ export class JupiterPerps {
     return addresses.map((a) => this.position(a)).sort((a, b) => b.sizeUsd - a.sizeUsd);
   }
 
+  /**
+   * Position accounts of this pool touched by its most recent mainnet transactions, copied into
+   * the fork. Includes closed ones (`open: false`). Works on the public endpoint: it reads recent
+   * signatures and transactions instead of calling `getProgramAccounts`. Transactions the RPC will
+   * not serve (rate limits) are skipped and counted in `unread`.
+   */
+  async fetchRecentPositions({ transactions = 20 }: { transactions?: number } = {}): Promise<RecentPositions> {
+    const signatures = await this.fork.query((rpc) => rpc.getSignaturesForAddress(this.pool, { limit: transactions }));
+    const keys = new Set<string>();
+    let read = 0;
+    let unread = 0;
+    for (const { signature, err } of signatures) {
+      if (err) continue;
+      const tx = await this.fork
+        .query((rpc) => rpc.getTransaction(signature, { maxSupportedTransactionVersion: 0, commitment: 'confirmed' }))
+        .catch(() => null);
+      if (!tx) {
+        unread++;
+        continue;
+      }
+      read++;
+      const loaded = tx.meta?.loadedAddresses;
+      for (const key of [
+        ...tx.transaction.message.staticAccountKeys,
+        ...(loaded?.writable ?? []),
+        ...(loaded?.readonly ?? []),
+      ])
+        keys.add(key.toBase58());
+    }
+    const candidates = [...keys].map((k) => toPublicKey(k));
+    const headers: Array<{ owner: PublicKey; data: Uint8Array } | null> = [];
+    for (let i = 0; i < candidates.length; i += 100) {
+      const batch = candidates.slice(i, i + 100);
+      headers.push(
+        ...(await this.fork.query((rpc) =>
+          rpc.getMultipleAccountsInfo(batch, { dataSlice: { offset: 0, length: POSITION_HEADER_LENGTH } }),
+        )),
+      );
+    }
+    const addresses = candidates.filter((_, i) => isPoolPosition(headers[i] ?? null, this.pool));
+    await this.fork.fetch(addresses, { refresh: true });
+    const positions = addresses.map((a) => this.position(a)).sort((a, b) => b.sizeUsd - a.sizeUsd);
+    return { positions, read, unread };
+  }
+
   // ------------------------------------------------------------------ internals
 
   #oracleAccounts(custody: Custody, collateral: Custody) {
@@ -652,4 +697,22 @@ export class JupiterPerps {
 
 function isTrader(value: Trader | AddressLike): value is Trader {
   return typeof value === 'object' && 'keypair' in value;
+}
+
+export interface RecentPositions {
+  positions: Position[];
+  /** Successful pool transactions read. */
+  read: number;
+  /** Successful pool transactions the RPC did not serve. */
+  unread: number;
+}
+
+/** Discriminator (8), owner (32), pool (32): enough of a Position account to recognise it. */
+const POSITION_HEADER_LENGTH = 72;
+
+/** Whether an account (or the first 72 bytes of one) is a Jupiter Perps position in `pool`. */
+export function isPoolPosition(account: { owner: PublicKey; data: Uint8Array } | null, pool: PublicKey): boolean {
+  if (!account?.owner.equals(PROGRAM_ID) || account.data.length < POSITION_HEADER_LENGTH) return false;
+  const data = Buffer.from(account.data);
+  return data.subarray(0, 8).equals(accountDiscriminator('Position')) && data.subarray(40, 72).equals(pool.toBuffer());
 }
