@@ -5,7 +5,16 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { main } from '../../src/cli/main.js';
 import { McpServer } from '../../src/cli/mcp.js';
 import type { Io } from '../../src/cli/output.js';
-import { Fork, JupiterPerps, runBacktest, runScenario, type Snapshot, syntheticPath } from '../../src/index.js';
+import {
+  type CrowdSummary,
+  Fork,
+  JupiterPerps,
+  type PathReport,
+  runBacktest,
+  runScenario,
+  type Snapshot,
+  syntheticPath,
+} from '../../src/index.js';
 import { cachedSnapshot, canPrepare, STANDALONE, WORLD_CACHE, worldSnapshot } from './fixtures.js';
 
 const JLP = '.futra/jlp.fsnap';
@@ -54,6 +63,78 @@ describe.skipIf(!canPrepare(JLP))('scenarios and backtests on Jupiter Perps', ()
       [false, "a's USDC balance is 10, expected at least 11"],
       [false, 'skipped after an earlier failure'],
     ]);
+  });
+
+  it('simulates crowds: the program fills, refuses and liquidates, and runs repeat exactly', async () => {
+    const scenario = {
+      name: 'a small crash',
+      protocol: 'jupiter-perps',
+      traders: { alice: { USDC: 1_000 } },
+      steps: [
+        { do: 'open', trader: 'alice', market: 'SOL', side: 'short', sizeUsd: 1_000, collateral: 200, as: 'hedge' },
+        {
+          do: 'crowd',
+          name: 'degens',
+          traders: 6,
+          market: 'SOL',
+          side: 'long',
+          sizeUsd: 5_000,
+          leverage: { min: 40, max: 90 },
+        },
+        { do: 'crowd', name: 'reckless', traders: 2, market: 'SOL', side: 'long', sizeUsd: 5_000, leverage: 1_000 },
+        {
+          do: 'crowd',
+          name: 'careful',
+          traders: 3,
+          market: 'SOL',
+          side: 'long',
+          sizeUsd: 2_000,
+          leverage: 2,
+          enter: { when: '-1%' },
+          exit: { stopLoss: '2%' },
+        },
+        { do: 'path', market: 'SOL', change: '-5%', over: '2h', every: '10m', as: 'crash' },
+        { do: 'expectCrowd', crowd: 'degens', metric: 'liquidated', min: 6 },
+        { do: 'expectCrowd', crowd: 'reckless', metric: 'refused', min: 2 },
+        { do: 'expectCrowd', crowd: 'careful', metric: 'closed', min: 3 },
+        { do: 'expect', position: 'hedge', open: true },
+      ],
+    };
+    const first = await runScenario(scenario, Fork.fromSnapshot(base));
+    expect(first.steps.filter((s) => !s.ok)).toEqual([]);
+    const second = await runScenario(scenario, Fork.fromSnapshot(base));
+    expect(second.stateHash).toBe(first.stateHash);
+
+    const crash = first.values.crash as PathReport;
+    expect(crash.ticks).toHaveLength(13);
+    expect(crash.liquidated).toBe(6);
+    expect(crash.liquidations.every((l) => l.crowd === 'degens' && l.side === 'long')).toBe(true);
+    // The program's own pool valuation: positive, and falling with the price of the SOL it holds.
+    expect(crash.poolValueUsd.start).toBeGreaterThan(1e6);
+    expect(crash.poolValueUsd.change).toBeLessThan(0);
+    const crowds = first.state.crowds as CrowdSummary[];
+    const reckless = crowds.find((c) => c.name === 'reckless');
+    expect(Object.keys(reckless?.refused ?? {})).toHaveLength(1);
+    const degens = crowds.find((c) => c.name === 'degens');
+    expect(degens?.pnlUsd).toBeCloseTo(-(degens?.collateralUsd ?? 0), 6);
+  });
+
+  it('CLI: prints a path timeline and the crowds', async () => {
+    const io = capture();
+    const scenario = {
+      name: 'cli crowd',
+      protocol: 'jupiter-perps',
+      steps: [
+        { do: 'crowd', name: 'longs', traders: 3, market: 'SOL', side: 'long', sizeUsd: 3_000, leverage: 60 },
+        { do: 'path', market: 'SOL', change: '-4%', over: '1h' },
+      ],
+    };
+    const code = await main(['--snapshot', JLP, 'run', '--inline', JSON.stringify(scenario)], io);
+    const text = io.out.join('\n');
+    expect(code).toBe(0);
+    expect(text).toMatch(/path:1: SOL .* over 1 hours \(24 ticks\)/);
+    expect(text).toContain('POOL VALUE');
+    expect(text).toMatch(/longs\s+LONG SOL\s+3\s+3\s+0\s+3/);
   });
 
   it('runs a deterministic backtest through the program', async () => {

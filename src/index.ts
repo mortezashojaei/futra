@@ -4,6 +4,7 @@
  * - `Fork`: mainnet state + LiteSVM, with provenance, sandboxing and snapshots.
  * - `JupiterPerps`, `World`: protocol adapters that act through each program's real instructions.
  * - `runScenario`, `runBacktest`: declarative scenarios and strategy backtests on top of them.
+ * - `PerpsSimulation`: crowds of traders and price paths, every trade executed by the program.
  */
 
 export { barsFromBinance, barsFromCsv, type SyntheticPathOptions, syntheticPath } from './backtest/data.js';
@@ -52,6 +53,7 @@ export {
   type PerpsScenario,
   type PerpsStep,
   parseDuration,
+  parsePercent,
   parseScenario,
   type Scenario,
   type ScenarioInput,
@@ -60,3 +62,23 @@ export {
   type WorldScenario,
   type WorldStep,
 } from './scenario/schema.js';
+export {
+  type CrowdEntry,
+  type CrowdExit,
+  type CrowdSpec,
+  type ExitReason,
+  type MemberPlan,
+  planCrowd,
+  type Range,
+} from './simulation/crowd.js';
+export {
+  type Activity,
+  type CrowdSummary,
+  type LiquidationEvent,
+  type MemberStatus,
+  type PathOptions,
+  type PathReport,
+  PerpsSimulation,
+  type PositionSource,
+  type Tick,
+} from './simulation/perps.js';

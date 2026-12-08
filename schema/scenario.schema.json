@@ -37,6 +37,35 @@
             }
           }
         },
+        "positions": {
+          "description": "Real mainnet positions to copy in; the keeper liquidates them when the program accepts during path steps",
+          "anyOf": [
+            {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$"
+              },
+              "description": "Position accounts"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "recent": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000
+                }
+              },
+              "required": [
+                "recent"
+              ],
+              "additionalProperties": false,
+              "description": "Positions touched by this many recent pool transactions"
+            }
+          ]
+        },
         "steps": {
           "minItems": 1,
           "type": "array",
@@ -330,6 +359,258 @@
                 ],
                 "additionalProperties": false,
                 "description": "Assert a trader's token balance"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "do": {
+                    "type": "string",
+                    "const": "crowd"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "traders": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000
+                  },
+                  "market": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "side": {
+                    "type": "string",
+                    "enum": [
+                      "long",
+                      "short"
+                    ]
+                  },
+                  "sizeUsd": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        },
+                        "required": [
+                          "min",
+                          "max"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ],
+                    "description": "Position size per trader, in USD: a number or { min, max }"
+                  },
+                  "leverage": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        },
+                        "required": [
+                          "min",
+                          "max"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ],
+                    "description": "Size over collateral: a number or { min, max }; the program enforces its maximum"
+                  },
+                  "collateralToken": {
+                    "description": "Stablecoin for short collateral (default USDC)",
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "enter": {
+                    "description": "Default: everyone enters now",
+                    "type": "object",
+                    "properties": {
+                      "when": {
+                        "description": "Enter once the price has moved this far from now: \"-5%\" waits for a 5% fall, \"+3%\" for a 3% rise",
+                        "type": "string",
+                        "pattern": "^[+-]\\d+(\\.\\d+)?%?$"
+                      },
+                      "over": {
+                        "description": "Spread entries evenly over this long",
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\d+(\\.\\d+)?\\s*[smhd]?$"
+                          }
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "exit": {
+                    "description": "Default: hold until liquidated or the scenario ends",
+                    "type": "object",
+                    "properties": {
+                      "takeProfit": {
+                        "description": "Close once the price has moved this far in the trader's favour",
+                        "type": "string",
+                        "pattern": "^\\d+(\\.\\d+)?%$"
+                      },
+                      "stopLoss": {
+                        "description": "Close once the price has moved this far against the trader",
+                        "type": "string",
+                        "pattern": "^\\d+(\\.\\d+)?%$"
+                      },
+                      "after": {
+                        "description": "Close after holding this long",
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\d+(\\.\\d+)?\\s*[smhd]?$"
+                          }
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "do",
+                  "name",
+                  "traders",
+                  "market",
+                  "side",
+                  "sizeUsd",
+                  "leverage"
+                ],
+                "additionalProperties": false,
+                "description": "Add traders who follow one rule. They act on the ticks of path steps; the program executes every trade"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "do": {
+                    "type": "string",
+                    "const": "path"
+                  },
+                  "market": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "to": {
+                    "description": "Oracle price at the end",
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "change": {
+                    "description": "Or the move from the current price, e.g. \"-15%\"",
+                    "type": "string",
+                    "pattern": "^[+-]\\d+(\\.\\d+)?%?$"
+                  },
+                  "over": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^\\d+(\\.\\d+)?\\s*[smhd]?$"
+                      }
+                    ],
+                    "description": "Seconds, or a string such as \"90s\", \"15m\", \"8h\", \"2d\""
+                  },
+                  "every": {
+                    "description": "Time between ticks (default: 24 ticks over the path)",
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^\\d+(\\.\\d+)?\\s*[smhd]?$"
+                      }
+                    ]
+                  },
+                  "as": {
+                    "description": "Name to record the path report under (default \"path:1\", \"path:2\", ...)",
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "do",
+                  "market",
+                  "over"
+                ],
+                "additionalProperties": false,
+                "description": "Move the price in a straight line, tick by tick. At each tick the keeper liquidates what the program accepts, then crowds exit and enter"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "do": {
+                    "type": "string",
+                    "const": "expectCrowd"
+                  },
+                  "crowd": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "metric": {
+                    "type": "string",
+                    "enum": [
+                      "entered",
+                      "open",
+                      "liquidated",
+                      "closed",
+                      "refused",
+                      "pnlUsd"
+                    ]
+                  },
+                  "min": {
+                    "type": "number"
+                  },
+                  "max": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "do",
+                  "crowd",
+                  "metric"
+                ],
+                "additionalProperties": false,
+                "description": "Assert a number about a crowd: how many entered, are open, were liquidated, closed or refused, or its PnL"
               }
             ]
           }

@@ -4,7 +4,7 @@ import { FutraError, TransactionFailedError } from '../../core/errors.js';
 import { type CloseQuote, JupiterPerps, MAX_FEE_HORIZON, type Position } from '../../protocols/jupiter-perps/index.js';
 import { parseDuration } from '../../scenario/schema.js';
 import { type CliContext, parseAddress } from '../context.js';
-import { formatPercent, formatPrice, formatUsd, table } from '../output.js';
+import { formatPercent, formatPrice, formatSeconds, formatSignedUsd, formatUsd, table } from '../output.js';
 
 export function registerPerps(program: Command, cli: CliContext): void {
   const perps = program.command('perps').description('Jupiter Perpetuals (JLP pool), original program');
@@ -378,16 +378,6 @@ function closeNow(jup: JupiterPerps, p: Position): CloseQuote | { error: string 
   }
 }
 
-function formatSeconds(seconds: number): string {
-  const [value, unit] =
-    seconds >= 2 * 86_400
-      ? [seconds / 86_400, 'days']
-      : seconds >= 3_600
-        ? [seconds / 3_600, 'hours']
-        : [Math.ceil(seconds / 60), 'minutes'];
-  return `${Number(value.toFixed(1))} ${unit}`;
-}
-
 function describe(cli: CliContext, r: PositionRow, { after }: AfterFees = {}, pricesSet = false): string {
   const today = pricesSet ? 'these' : 'today’s';
   if (!r.open) return `${r.address} is closed`;
@@ -424,10 +414,6 @@ function describe(cli: CliContext, r: PositionRow, { after }: AfterFees = {}, pr
     );
   }
   return lines.join('\n');
-}
-
-function formatSignedUsd(value: number): string {
-  return value < 0 ? formatUsd(value) : `+${formatUsd(value)}`;
 }
 
 function parseAfter(value: string): number {

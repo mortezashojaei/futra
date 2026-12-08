@@ -92,6 +92,28 @@ export function formatUsd(value: number): string {
   return `${value < 0 ? '-' : ''}$${formatNumber(Math.abs(value))}`;
 }
 
+export function formatSignedUsd(value: number): string {
+  return value < 0 ? formatUsd(value) : `+${formatUsd(value)}`;
+}
+
+/** Large USD amounts in brief: $581.13M, $3.13M, $12.40k, $950. */
+export function formatUsdBrief(value: number): string {
+  const abs = Math.abs(value);
+  const [scaled, unit] =
+    abs >= 1e9 ? [abs / 1e9, 'B'] : abs >= 1e6 ? [abs / 1e6, 'M'] : abs >= 1e3 ? [abs / 1e3, 'k'] : [abs, ''];
+  return `${value < 0 ? '-' : ''}$${scaled.toFixed(unit ? 2 : 0)}${unit}`;
+}
+
+export function formatSeconds(seconds: number): string {
+  const [value, unit] =
+    seconds >= 2 * 86_400
+      ? [seconds / 86_400, 'days']
+      : seconds >= 3_600
+        ? [seconds / 3_600, 'hours']
+        : [Math.ceil(seconds / 60), 'minutes'];
+  return `${Number(value.toFixed(1))} ${unit}`;
+}
+
 export function formatPrice(value: number): string {
   const digits = value >= 1000 ? 2 : value >= 1 ? 4 : 6;
   return formatNumber(value, digits);

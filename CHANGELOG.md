@@ -5,6 +5,25 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Market simulation in scenarios. `crowd` adds traders who follow one rule: side, size and leverage
+  (fixed or `{ min, max }`), an entry time spread (`enter.over`) or price condition (`enter.when:
+  "-8%"`), and `exit.takeProfit`, `exit.stopLoss` or `exit.after`. `path` moves an oracle price in a
+  straight line over ticks; at each tick the keeper liquidates every watched position the program
+  accepts, then traders exit, then enter. `expectCrowd` asserts on a crowd's entries, open
+  positions, closes, liquidations, refusals or PnL. Every trade is the program's; refused entries
+  are counted by error name. Crowds are seeded by name, so runs repeat exactly.
+- Scenario `positions`: copy real mainnet positions in, by address or `{ "recent": N }` pool
+  transactions, for the keeper to liquidate during paths.
+- `futra run` prints each path's timeline (price, pool value, utilisation, open positions, entries,
+  exits, liquidations), the real positions liquidated in order, and a table of crowds with PnL.
+  `--json` and the MCP `run_scenario` tool carry the full path reports.
+- Library: `PerpsSimulation` (`addCrowd`, `watch`, `act`, `path`, `crowds`, `pool`), `planCrowd`,
+  `parsePercent`; `JupiterPerps.poolValueUsd()` (the program's `getAssetsUnderManagement2`) and
+  `utilisation(symbol)`; `SuccessfulTransaction.returnData`.
+- Examples: `crowd-crash.json` and `real-positions-crash.json`.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

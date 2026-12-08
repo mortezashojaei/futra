@@ -25,6 +25,21 @@ export const PriceChange = z
   .regex(/^[+-]\d+(\.\d+)?%?$/, 'a change such as "+5%", "-12.5%" or "+3"')
   .describe('Relative ("+5%") or absolute ("-3") change');
 
+/** `"5%"`: a size of move, without a direction. */
+export const Percent = z
+  .string()
+  .regex(/^\d+(\.\d+)?%$/, 'a percentage such as "5%"')
+  .describe('A percentage such as "5%"');
+
+/** A fixed value, or `{ min, max }` for each trader to draw from (seeded by the crowd's name). */
+const Range = z.union([
+  amount,
+  z
+    .object({ min: amount, max: amount })
+    .strict()
+    .refine((r) => r.min <= r.max, { message: 'min must not exceed max' }),
+]);
+
 const Bounds = { min: z.number().optional(), max: z.number().optional() };
 
 const common = [
@@ -95,6 +110,66 @@ export const PerpsStep = z.discriminatedUnion('do', [
     .object({ do: z.literal('expectBalance'), trader: name, token: name, ...Bounds })
     .strict()
     .describe("Assert a trader's token balance"),
+  z
+    .object({
+      do: z.literal('crowd'),
+      name,
+      traders: z.number().int().min(1).max(1_000),
+      market: name,
+      side: z.enum(['long', 'short']),
+      sizeUsd: Range.describe('Position size per trader, in USD: a number or { min, max }'),
+      leverage: Range.describe('Size over collateral: a number or { min, max }; the program enforces its maximum'),
+      collateralToken: name.optional().describe('Stablecoin for short collateral (default USDC)'),
+      enter: z
+        .object({
+          when: PriceChange.optional().describe(
+            'Enter once the price has moved this far from now: "-5%" waits for a 5% fall, "+3%" for a 3% rise',
+          ),
+          over: Duration.optional().describe('Spread entries evenly over this long'),
+        })
+        .strict()
+        .optional()
+        .describe('Default: everyone enters now'),
+      exit: z
+        .object({
+          takeProfit: Percent.optional().describe("Close once the price has moved this far in the trader's favour"),
+          stopLoss: Percent.optional().describe('Close once the price has moved this far against the trader'),
+          after: Duration.optional().describe('Close after holding this long'),
+        })
+        .strict()
+        .optional()
+        .describe('Default: hold until liquidated or the scenario ends'),
+    })
+    .strict()
+    .describe('Add traders who follow one rule. They act on the ticks of path steps; the program executes every trade'),
+  z
+    .object({
+      do: z.literal('path'),
+      market: name,
+      to: amount.optional().describe('Oracle price at the end'),
+      change: PriceChange.optional().describe('Or the move from the current price, e.g. "-15%"'),
+      over: Duration,
+      every: Duration.optional().describe('Time between ticks (default: 24 ticks over the path)'),
+      as: name.optional().describe('Name to record the path report under (default "path:1", "path:2", ...)'),
+    })
+    .strict()
+    .refine((s) => (s.to === undefined) !== (s.change === undefined), {
+      message: 'path needs exactly one of to, change',
+    })
+    .describe(
+      'Move the price in a straight line, tick by tick. At each tick the keeper liquidates what the program accepts, then crowds exit and enter',
+    ),
+  z
+    .object({
+      do: z.literal('expectCrowd'),
+      crowd: name,
+      metric: z.enum(['entered', 'open', 'liquidated', 'closed', 'refused', 'pnlUsd']),
+      ...Bounds,
+    })
+    .strict()
+    .describe(
+      'Assert a number about a crowd: how many entered, are open, were liquidated, closed or refused, or its PnL',
+    ),
 ]);
 
 export const WorldStep = z.discriminatedUnion('do', [
@@ -141,6 +216,18 @@ export const PerpsScenario = z
     ...header,
     protocol: z.literal('jupiter-perps'),
     traders: z.record(name, z.record(name, z.number().nonnegative())).optional().describe('Starting balances'),
+    positions: z
+      .union([
+        z.array(address).min(1).describe('Position accounts'),
+        z
+          .object({ recent: z.number().int().min(1).max(1_000) })
+          .strict()
+          .describe('Positions touched by this many recent pool transactions'),
+      ])
+      .optional()
+      .describe(
+        'Real mainnet positions to copy in; the keeper liquidates them when the program accepts during path steps',
+      ),
     steps: z.array(PerpsStep).min(1),
   })
   .strict();
@@ -209,4 +296,11 @@ export function applyChange(price: number, change: string): number {
   if (!m) throw new RangeError(`not a price change: "${change}" (expected e.g. "+5%" or "-3")`);
   const value = Number(m[2]) * (m[1] === '-' ? -1 : 1);
   return m[3] ? price * (1 + value / 100) : price + value;
+}
+
+/** Parse "5%" into 0.05. */
+export function parsePercent(value: string): number {
+  const m = /^(\d+(?:\.\d+)?)%$/.exec(value.trim());
+  if (!m) throw new RangeError(`not a percentage: "${value}" (expected e.g. "5%")`);
+  return Number(m[1]) / 100;
 }

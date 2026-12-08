@@ -24,6 +24,9 @@ did not come from mainnet is logged.
   - Find any live position's exact liquidation price, as the program computes it.
   - Fill trades through Jupiter's real request-and-keeper flow.
   - Backtest strategies against the program instead of a model of it.
+  - Simulate the market: crowds of traders with simple rules, a price path, and a keeper that
+    liquidates whatever the program accepts, over real mainnet positions too. See what it does to
+    the traders and to the pool.
 - **Prediction-market teams and market makers (World, world.xyz):**
   - Resolve any live market as its operator and push every payout.
   - Before the event ends, see whether the vault covers every winner.
@@ -420,6 +423,18 @@ fixed.cashAccountsCreated;                                // CASH accounts creat
 fixed.cashAccountRent;                                    // SOL spent on their rent
 ```
 
+```ts
+import { Fork, JupiterPerps, PerpsSimulation } from 'futra';
+
+const perps = await JupiterPerps.load(new Fork());
+const market = new PerpsSimulation(perps);
+market.addCrowd({ name: 'degens', traders: 100, market: 'SOL', side: 'long', sizeUsd: 5_000, leverage: { min: 30, max: 90 } });
+const crash = market.path({ market: 'SOL', to: perps.price('SOL') * 0.9, seconds: 6 * 3_600 });
+crash.liquidations;                                       // [{ time, address, side, sizeUsd, price, ... }] in order
+crash.poolValueUsd;                                       // { start, end, change }, from the program
+market.crowd('degens');                                   // { entered, liquidated, refused, pnlUsd, ... }
+```
+
 ### Design
 
 - **Network only when loading.** `fetch`, `load` and `fetchHolders` talk to mainnet. Everything
@@ -479,7 +494,7 @@ Steps available to every protocol: `advance` (`"by": "30d"`), `snapshot`, `resto
 
 | Protocol | Steps |
 |---|---|
-| `jupiter-perps` | `open`, `close`, `price` (`set`, `change: "+5%"` or `toLiquidation`), `liquidate`, `liquidationPrice`, `expect`, `expectBalance` |
+| `jupiter-perps` | `open`, `close`, `price` (`set`, `change: "+5%"` or `toLiquidation`), `liquidate`, `liquidationPrice`, `expect`, `expectBalance`; to simulate a market, `crowd`, `path`, `expectCrowd` |
 | `world` | `holder`, `resolve`, `redeem`, `settle`, `expectCash`, `expectSolvent` |
 
 The report includes:
@@ -488,6 +503,101 @@ The report includes:
 - recorded values and the final state;
 - a summary of synthetic inputs by kind, and the impersonated signers;
 - a **state hash**. Two runs of the same scenario from the same snapshot produce the same hash.
+
+## Simulating a market
+
+A scenario can put people in the market. A `crowd` is many traders following one rule: which side,
+how big, how much leverage, when they enter and when they leave. A `path` moves the oracle price in
+a straight line, tick by tick. At every tick:
+
+1. the keeper liquidates every position the program accepts;
+2. traders whose take-profit, stop-loss or holding time is reached close their positions;
+3. traders whose entry time and price condition have arrived open theirs.
+
+The behaviour is the assumption. Every open, close and liquidation is a real transaction of the
+original program, so fees, borrow interest, position limits, the liquidation threshold and the
+pool's value are its own. An entry the program refuses (too much leverage, a size limit) is counted
+by its error name rather than skipped.
+
+```json
+{
+  "name": "Late SOL longs pile in, then a 18% crash",
+  "protocol": "jupiter-perps",
+  "steps": [
+    { "do": "crowd", "name": "momentum longs", "traders": 150, "market": "SOL", "side": "long",
+      "sizeUsd": { "min": 2000, "max": 40000 }, "leverage": { "min": 20, "max": 100 }, "enter": { "over": "3h" } },
+    { "do": "crowd", "name": "shorts", "traders": 40, "market": "SOL", "side": "short",
+      "sizeUsd": { "min": 5000, "max": 20000 }, "leverage": { "min": 3, "max": 10 }, "exit": { "takeProfit": "10%" } },
+    { "do": "path", "market": "SOL", "change": "+4%", "over": "3h", "every": "10m", "as": "rally" },
+    { "do": "crowd", "name": "dip buyers", "traders": 50, "market": "SOL", "side": "long",
+      "sizeUsd": { "min": 3000, "max": 10000 }, "leverage": { "min": 5, "max": 15 },
+      "enter": { "when": "-8%" }, "exit": { "takeProfit": "3%", "stopLoss": "6%" } },
+    { "do": "path", "market": "SOL", "change": "-18%", "over": "6h", "every": "15m", "as": "crash" },
+    { "do": "path", "market": "SOL", "change": "+6%", "over": "6h", "every": "30m", "as": "recovery" },
+    { "do": "expectCrowd", "crowd": "momentum longs", "metric": "liquidated", "min": 1 }
+  ]
+}
+```
+
+Prices start at the fork's oracle, so these figures are for the snapshot they came from:
+
+```
+$ futra --snapshot jlp.fsnap run examples/scenarios/crowd-crash.json
+...
+crash  SOL -18.00% over 6 hours
+  TIME      PRICE   POOL VALUE   SOL UTIL   OPEN   ENTERED   REFUSED   EXITED      LIQUIDATED
+  +0:00   61.8161     $591.91M      8.57%    190
+  +0:15   61.3524     $589.82M      8.56%    189                                  1 · $31.60k
+  +0:30   60.8888     $587.73M      8.48%    180                                 9 · $260.92k
+  +0:45   60.4252     $585.63M      8.40%    166                                14 · $222.37k
+  +1:00   59.9616     $583.54M      8.21%    137                                29 · $565.08k
+  +1:15   59.4980     $581.44M      8.00%    110                                27 · $591.93k
+  +1:30   59.0343     $579.33M      7.72%     70                                40 · $838.89k
+  +1:45   58.5707     $577.22M      7.62%     53                                17 · $283.11k
+  +2:00   58.1071     $575.11M      7.56%     46                                 7 · $173.46k
+  +2:15   57.6435     $572.99M      7.52%     42                                 4 · $119.50k
+  +2:30   57.1799     $570.88M      7.51%     40                                  2 · $26.47k
+  +2:45   56.7162     $568.77M      7.63%     90        50
+  +4:30   53.4709     $553.98M      7.63%     50                           40
+  +4:45   53.0073     $551.87M      7.51%      0                           47     3 · $18.60k
+  +6:00   50.6892     $541.32M      7.51%      0
+
+crowds
+  CROWD            SIDE        TRADERS   ENTERED   OPEN   TOOK PROFIT   STOPPED OUT   TIMED OUT   LIQUIDATED   REFUSED           PNL
+  momentum longs   LONG SOL        150       150      0                                                  150             -$62,300.45
+  shorts           SHORT SOL        40        40      0            40                                                    +$47,160.38
+  dip buyers       LONG SOL         50        50      0                          47                        3             -$22,419.24
+```
+
+The timeline shows the ticks where something happened (`--json` has every tick). **Pool value** is
+what the program's own `getAssetsUnderManagement2` returns: the pool's tokens at oracle prices,
+adjusted for traders' unrealised profit and loss, so it is what all JLP is worth. It moves with the
+price of the SOL the pool holds as well as with what traders win or lose against it. A crowd's
+**PnL** is what its closes paid, plus what closing its open positions would pay now (computed by the
+program in a sandbox), minus the collateral it posted.
+
+Real positions can be in the market too. `positions` copies them from mainnet, either by address or
+from the latest pool transactions, and the keeper liquidates them when the program accepts:
+
+```
+$ futra run examples/scenarios/real-positions-crash.json        # "positions": { "recent": 200 }, SOL -15% over 12h
+✓  0 path             crash: SOL 60.4950 → 51.4208 over 12 hours (48 ticks) · 0 entered · 0 exited · 14 liquidated ($230.85k) · pool $584.58M → $543.44M
+...
+  liquidated, in order:
+  TIME    POSITION                                       SOURCE    SIDE          SIZE   AT PRICE
+  +1:30   5c2JUHc93A7S3dP2BmMktNrqQgNDorToxSjzMUfakj6E   mainnet   LONG SOL      $920    59.3607
+  +1:45   5Af2kGnZGrLcJ7Q9biDnUvkHSJBkGmk69WQxf7Qc6p4R   mainnet   LONG SOL   $73.96k    59.1717
+  +1:45   EXZMWUAWC9DSpibEjxoHPzgDC13QyhG4YunhZr9Ca4qb   mainnet   LONG SOL   $30.01k    59.1717
+  +1:45   5ojrgo2aJ7N54eYYu6VaMKHEcGq2d8R6J971Tf2p6U4J   mainnet   LONG SOL   $22.59k    59.1717
+  ...
+  +4:15   2UpS227ccVGZS339vTtszHhADex4FMd5of5smSXXgKxX   mainnet   LONG SOL   $57.49k    57.2812
+  ...
+
+real mainnet positions: 14 of 53 liquidated by the program
+```
+
+Crowds are seeded by their names, so a scenario reproduces bit for bit, state hash included. In code,
+`PerpsSimulation` does the same work: `addCrowd`, `watch`, `path`, `act`, `crowds`, `pool`.
 
 ## Backtesting
 
@@ -538,6 +648,7 @@ This is **price-path replay on current pool state**, not historical replay. See 
 | World `prediCt` program (1 MB) with live markets, groups, vaults and holders | Keeper and operator signatures (impersonated, verification off) |
 | Every World resolution, burn and payout | Synthetic World holders: balance, both supplies and vault collateral |
 | SPL Token, Token-2022 and Associated Token Account behaviour | The outcome you choose to resolve |
+| Every crowd trade's fill, refusal and liquidation; the pool's value | Crowd behaviour (entry and exit rules) and the price path |
 
 Signature verification is off for the whole VM, but programs still enforce their `is_signer`,
 owner and authority checks. For example, impersonating someone other than the token owner still
@@ -559,13 +670,15 @@ fails. The tests cover this.
   current keeper.
 - **No historical state.** Standard RPC cannot serve accounts at past slots, and Jupiter's oracle
   history has no public API.
-- **Frozen market.** Only your actions change the fork: no other traders, LPs or AUM refreshes.
-  Fills land one second after the request, at the oracle price.
+- **The market moves only as you script it.** Only your actions and your crowds change the fork: no
+  LPs, AUM refreshes or other markets' prices. Crowds follow fixed rules and do not react to each
+  other, and a price path is an input: liquidations do not push the price further. Fills land one
+  second after the request, at the oracle price.
 - **Borrow fees over 30 days.** Nobody else trades on the fork, so the program accrues borrow
   interest over a clock jump in one step. For USDC-collateral shorts its arithmetic overflows
   (`MathOverflow`) beyond about 33 days, so fee projections stop at 30 days.
-- **On-demand liquidation.** Liquidation is checked when you ask, or once per bar in backtests,
-  not continuously.
+- **Liquidation at ticks.** Liquidation is checked when you ask, once per bar in backtests, and at
+  each tick of a path, not continuously.
 - **Market orders only.** Limit orders, TP/SL and the `instant*` instructions are not wrapped.
 
 ## Development

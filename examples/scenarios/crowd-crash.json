@@ -1,0 +1,44 @@
+{
+  "$schema": "https://unpkg.com/futra/schema/scenario.schema.json",
+  "name": "Late SOL longs pile in, then a 18% crash",
+  "description": "Three crowds trade real Jupiter Perps positions while SOL rallies 4%, crashes 18% and recovers 6%. Momentum longs enter during the rally at high leverage; dip buyers wait for an 8% fall with a stop-loss; shorts take profit at 10%. The keeper liquidates whatever the program accepts at each tick, and the pool's value is the program's own.",
+  "protocol": "jupiter-perps",
+  "steps": [
+    {
+      "do": "crowd",
+      "name": "momentum longs",
+      "traders": 150,
+      "market": "SOL",
+      "side": "long",
+      "sizeUsd": { "min": 2000, "max": 40000 },
+      "leverage": { "min": 20, "max": 100 },
+      "enter": { "over": "3h" }
+    },
+    {
+      "do": "crowd",
+      "name": "shorts",
+      "traders": 40,
+      "market": "SOL",
+      "side": "short",
+      "sizeUsd": { "min": 5000, "max": 20000 },
+      "leverage": { "min": 3, "max": 10 },
+      "exit": { "takeProfit": "10%" }
+    },
+    { "do": "path", "market": "SOL", "change": "+4%", "over": "3h", "every": "10m", "as": "rally" },
+    {
+      "do": "crowd",
+      "name": "dip buyers",
+      "traders": 50,
+      "market": "SOL",
+      "side": "long",
+      "sizeUsd": { "min": 3000, "max": 10000 },
+      "leverage": { "min": 5, "max": 15 },
+      "enter": { "when": "-8%" },
+      "exit": { "takeProfit": "3%", "stopLoss": "6%" }
+    },
+    { "do": "path", "market": "SOL", "change": "-18%", "over": "6h", "every": "15m", "as": "crash" },
+    { "do": "path", "market": "SOL", "change": "+6%", "over": "6h", "every": "30m", "as": "recovery" },
+    { "do": "expectCrowd", "crowd": "momentum longs", "metric": "liquidated", "min": 1 },
+    { "do": "expectCrowd", "crowd": "dip buyers", "metric": "entered", "min": 1 }
+  ]
+}

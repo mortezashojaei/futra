@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { FutraError } from '../core/errors.js';
+import { seededRandom } from '../core/random.js';
 import type { Bar } from './engine.js';
 
 /**
@@ -73,11 +74,7 @@ export function syntheticPath({
   drift = 0,
   seed = 1,
 }: SyntheticPathOptions): Bar[] {
-  let state = seed >>> 0 || 1;
-  const uniform = () => {
-    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
-    return state / 2 ** 32;
-  };
+  const uniform = seededRandom(seed);
   const gaussian = () => Math.sqrt(-2 * Math.log(uniform() || 1e-12)) * Math.cos(2 * Math.PI * uniform());
   const path: Bar[] = [];
   let price = start;

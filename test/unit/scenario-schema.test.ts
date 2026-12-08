@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyChange,
   parseDuration,
+  parsePercent,
   parseScenario,
   ScenarioValidationError,
   scenarioJsonSchema,
@@ -75,5 +76,48 @@ describe('durations and price changes', () => {
     expect(applyChange(100, '-12.5%')).toBeCloseTo(87.5);
     expect(applyChange(100, '+3')).toBe(103);
     expect(() => applyChange(100, '5%')).toThrow(RangeError);
+  });
+
+  it('reads crowds, paths and mainnet positions', () => {
+    const s = parseScenario({
+      ...perps([
+        {
+          do: 'crowd',
+          name: 'longs',
+          traders: 10,
+          market: 'SOL',
+          side: 'long',
+          sizeUsd: { min: 100, max: 200 },
+          leverage: 20,
+          enter: { when: '-5%', over: '1h' },
+          exit: { takeProfit: '3%', stopLoss: '2%', after: '12h' },
+        },
+        { do: 'path', market: 'SOL', change: '-10%', over: '6h' },
+        { do: 'expectCrowd', crowd: 'longs', metric: 'liquidated', min: 1 },
+      ]),
+      positions: { recent: 50 },
+    });
+    expect(s.steps.map((step) => step.do)).toEqual(['crowd', 'path', 'expectCrowd']);
+    expect(issues(perps([{ do: 'path', market: 'SOL', over: '1h' }]))).toContain(
+      'steps.0: path needs exactly one of to, change',
+    );
+    expect(issues(perps([{ do: 'path', market: 'SOL', to: 1, change: '+1%', over: '1h' }]))).toContain(
+      'steps.0: path needs exactly one of to, change',
+    );
+    expect(
+      issues(
+        perps([
+          { do: 'crowd', name: 'c', traders: 1, market: 'SOL', side: 'long', sizeUsd: { min: 2, max: 1 }, leverage: 2 },
+        ]),
+      )[0],
+    ).toMatch(/^steps\.0\.sizeUsd/);
+    expect(issues({ ...perps([{ do: 'advance', by: 1 }]), positions: [] })[0]).toMatch(/^positions/);
+  });
+
+  it('parses percentages', () => {
+    expect(parsePercent('5%')).toBe(0.05);
+    expect(parsePercent('12.5%')).toBe(0.125);
+    expect(() => parsePercent('-5%')).toThrow(RangeError);
+    expect(() => parsePercent('5')).toThrow(RangeError);
   });
 });

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://unpkg.com/futra/schema/scenario.schema.json",
+  "name": "Today's real SOL, BTC and ETH positions through a 15% SOL crash",
+  "description": "Copies the open Jupiter Perps positions touched by the last 200 pool transactions from mainnet, then moves SOL down 15% over 12 hours. At every tick the keeper liquidates whatever the program accepts, so the report lists which real positions go, in what order, at what price. Needs network access.",
+  "protocol": "jupiter-perps",
+  "positions": { "recent": 200 },
+  "steps": [{ "do": "path", "market": "SOL", "change": "-15%", "over": "12h", "every": "15m", "as": "crash" }]
+}

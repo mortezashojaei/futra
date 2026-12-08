@@ -16,13 +16,14 @@ The evidence behind each decision is in [RESEARCH.md](RESEARCH.md).
 cli/            futra command: thin, testable (injected IO), JSON on demand
 scenario/       JSON scenarios: zod schema (types + published JSON Schema) and runner
 backtest/       strategy replay over a price path; data sources
+simulation/     crowds of rule-following traders, price paths and a keeper, over an adapter
 protocols/      one adapter per protocol: discovery, actors, quirks
   jupiter-perps/  request + keeper fill, Doves oracle, IDL-driven instructions
   world/          operator resolution and pushed payouts, reverse-engineered layout
 core/           Fork (LiteSVM + mainnet), snapshots, provenance, errors, amounts, RPC
 ```
 
-Dependencies point down only: `cli → scenario/backtest → protocols → core`.
+Dependencies point down only: `cli → scenario → simulation/backtest → protocols → core`.
 
 ## Core decisions
 
@@ -82,6 +83,10 @@ Two rules apply to every adapter:
 - **Liquidation price.** Found by bisecting over simulated `liquidateFullPosition4` calls inside
   `sandbox`. The program decides, so fees, interest and rounding are its own.
 
+- **Pool value.** Read from the program's own `getAssetsUnderManagement2` view instruction, simulated
+  with every custody and price feed as remaining accounts, and its return data decoded. Nothing is
+  recomputed in TypeScript.
+
 ### World
 
 - **Group membership.** Asked of the program: a standalone resolve of a group member fails with
@@ -90,6 +95,24 @@ Two rules apply to every adapter:
 - **Payouts.** Pushed by the operator, as on mainnet. User settings are created only when the
   program demands them.
 - **Holders.** Read from fork state. `fetchHolders` copies them in once.
+
+## Simulation
+
+A scenario answers "what does the program do if *I* do this?". A simulation answers "what does it do
+if *people* do this?". It is the same machinery with more actors:
+
+| Decision | Choice | Why |
+|---|---|---|
+| Behaviour | A crowd is N traders sharing one rule: side, size and leverage (fixed or a range), an entry time or price condition, and take-profit, stop-loss or holding-time exits | Rules are small enough to read in a scenario and to state as the assumption. Anything richer belongs in a backtest strategy. |
+| Execution | Every entry, exit and liquidation goes through the adapter, so through the program | The program, not the simulation, decides fills, refusals, fees and thresholds. A refused entry is a result, counted by its error name. |
+| Time | A path moves one oracle price in a straight line over ticks. Each tick: the keeper liquidates, traders exit, traders enter | Liquidation comes first because a keeper acts on the adverse price before a trader can react. Shapes are composed from several paths. |
+| Clock | Ticks follow an absolute schedule | Each two-step trade takes a second of fork time; a crowd entering together must not stretch the path. |
+| Randomness | Seeded by the crowd's name (`core/random.ts`, shared with synthetic price paths) | Scenarios stay reproducible: the same file gives the same state hash. |
+| Real positions | `positions` copies mainnet positions in, by address or from recent pool transactions; the keeper watches them like crowd positions | A stress test on today's open interest, without `getProgramAccounts`. |
+
+`PerpsSimulation` (in `simulation/perps.ts`) is protocol-specific; the rules in `simulation/crowd.ts`
+are pure functions and protocol-neutral. A World simulation would reuse them once its buy side is
+forked (see the roadmap).
 
 ## Adding a protocol
 
@@ -106,17 +129,18 @@ Two rules apply to every adapter:
 
 Ordered by value per effort:
 
-1. **Pool-wide stress test.** Load every open JLP position, apply a price path, and report which
-   positions the program liquidates and in what order, plus the effect on JLP AUM.
+1. **Pool-wide stress test.** Done for recent positions: `positions` plus a `path` reports which
+   positions the program liquidates, in what order, and the pool's value at each tick. Loading
+   *every* open position needs `getProgramAccounts`.
 2. **Event decoding.** Parse Anchor self-CPI events (fills, fees, liquidation penalties) into
    reports, instead of inferring them from balance changes.
 3. **Limit orders and TP/SL.** Wrap `instantCreateLimitOrder` and `instantCreateTpsl`, with a
    keeper emulator that triggers them.
 4. **Surfpool bridge.** Export a snapshot as Surfpool account overrides, so a UI can point at the
    same state.
-5. **MCP server.** Expose CLI verbs as agent tools; the JSON output is already machine-ready.
+5. **MCP server.** Done: `futra mcp`.
 6. **World buy side.** Fork JanusFI and the DFlow route, so scenarios buy positions the way users
-   do.
+   do. With it, crowds can trade World markets before resolution.
 7. **Historical replay.** Only with a real data source, such as Doves `UpdateAgPrice2` history from
    an indexer.
 

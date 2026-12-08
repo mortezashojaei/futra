@@ -6,11 +6,14 @@ import type { Impersonation } from '../core/provenance.js';
 import type { Snapshot } from '../core/snapshot.js';
 import { JupiterPerps, type Trader } from '../protocols/jupiter-perps/index.js';
 import { type SettlementReport, World } from '../protocols/world/index.js';
+import type { CrowdSpec } from '../simulation/crowd.js';
+import { type PathReport, PerpsSimulation } from '../simulation/perps.js';
 import {
   applyChange,
   type PerpsScenario,
   type PerpsStep,
   parseDuration,
+  parsePercent,
   parseScenario,
   type WorldScenario,
   type WorldStep,
@@ -99,7 +102,7 @@ export async function runScenario(input: unknown, fork: Fork, options: RunOption
   const values: Record<string, unknown> = {};
   const { steps, state } =
     scenario.protocol === 'jupiter-perps'
-      ? runSteps(fork, new PerpsDriver(await JupiterPerps.load(fork), scenario, values), scenario.steps, options)
+      ? runSteps(fork, await PerpsDriver.create(fork, scenario, values), scenario.steps, options)
       : runSteps(fork, await WorldDriver.create(fork, scenario, values), scenario.steps, options);
   return {
     name: scenario.name,
@@ -142,16 +145,34 @@ class PerpsDriver implements Driver<PerpsStep> {
   readonly #traders = new Map<string, Trader>();
   readonly #positions = new Map<string, PublicKey>();
   readonly #timeline: Timeline;
+  readonly #market: PerpsSimulation;
+  /** Whether the scenario simulates a market (crowds, paths, mainnet positions): adds pool state to the report. */
+  #simulated = false;
+  #paths = 0;
 
-  constructor(
+  private constructor(
     private readonly perps: JupiterPerps,
     scenario: PerpsScenario,
     private readonly values: Record<string, unknown>,
   ) {
     this.#timeline = new Timeline(perps.fork, (seconds) => perps.advance(seconds));
+    this.#market = new PerpsSimulation(perps);
     for (const [name, balances] of Object.entries(scenario.traders ?? {})) {
       this.#traders.set(name, perps.createTrader(name, balances));
     }
+  }
+
+  static async create(fork: Fork, scenario: PerpsScenario, values: Record<string, unknown>): Promise<PerpsDriver> {
+    const perps = await JupiterPerps.load(fork);
+    const driver = new PerpsDriver(perps, scenario, values);
+    if (scenario.positions) {
+      const positions = Array.isArray(scenario.positions)
+        ? await Promise.all(scenario.positions.map((address) => perps.fetchPosition(address)))
+        : (await perps.fetchRecentPositions({ transactions: scenario.positions.recent })).positions;
+      for (const p of positions) if (p.open) driver.#market.watch(p.address, 'mainnet');
+      driver.#simulated = true;
+    }
+    return driver;
   }
 
   run(step: PerpsStep): Record<string, unknown> {
@@ -164,6 +185,7 @@ class PerpsDriver implements Driver<PerpsStep> {
       case 'open': {
         const { position, fill } = perps.openPosition(this.#trader(step.trader), step);
         this.#positions.set(step.as ?? `${step.trader}:${step.market}:${step.side}`, position);
+        this.#market.watch(position, 'scenario');
         const p = perps.position(position);
         return {
           position: position.toBase58(),
@@ -229,6 +251,44 @@ class PerpsDriver implements Driver<PerpsStep> {
         assertBounds(`${step.trader}'s ${step.token} balance`, balance, step);
         return { balance };
       }
+      case 'crowd': {
+        this.#simulated = true;
+        const { do: _, ...spec } = step;
+        const summary = this.#market.addCrowd(crowdSpec(spec, perps.price(spec.market)));
+        return {
+          crowd: summary.name,
+          market: summary.market,
+          side: summary.side,
+          traders: summary.traders,
+          entered: summary.entered,
+          waiting: summary.waiting,
+          refused: summary.refused,
+        };
+      }
+      case 'path': {
+        this.#simulated = true;
+        const from = perps.price(step.market);
+        const report = this.#market.path({
+          market: step.market,
+          to: step.to ?? applyChange(from, step.change as string),
+          seconds: parseDuration(step.over),
+          every: step.every === undefined ? undefined : parseDuration(step.every),
+        });
+        const name = step.as ?? `path:${++this.#paths}`;
+        this.values[name] = report;
+        return { recordedAs: name, ...summarisePath(report) };
+      }
+      case 'expectCrowd': {
+        const summary = this.#market.crowd(step.crowd, { quote: step.metric === 'pnlUsd' });
+        const value =
+          step.metric === 'closed'
+            ? Object.values(summary.closed).reduce((a, b) => a + b, 0)
+            : step.metric === 'refused'
+              ? Object.values(summary.refused).reduce((a, b) => a + b, 0)
+              : summary[step.metric];
+        assertBounds(`crowd "${step.crowd}" ${step.metric}`, value, step);
+        return { [step.metric]: value };
+      }
     }
   }
 
@@ -238,7 +298,14 @@ class PerpsDriver implements Driver<PerpsStep> {
       const p = this.perps.position(address);
       positions[ref] = { ...p, address: p.address.toBase58(), owner: p.owner.toBase58() };
     }
-    return { positions };
+    if (!this.#simulated) return { positions };
+    return {
+      positions,
+      crowds: this.#market.crowds(),
+      watched: this.#market.watched(),
+      liquidations: this.#market.liquidations(),
+      pool: this.#market.pool(),
+    };
   }
 
   #trader(name: string): Trader {
@@ -347,6 +414,44 @@ class WorldDriver implements Driver<WorldStep> {
     if (!wallet) throw new FutraError(`unknown holder "${ref}" (create it with a holder step, or use an address)`);
     return wallet;
   }
+}
+
+/** A scenario crowd step in the simulation's units: prices, fractions and seconds. */
+function crowdSpec(step: Omit<Extract<PerpsStep, { do: 'crowd' }>, 'do'>, price: number): CrowdSpec {
+  const { enter, exit, ...rest } = step;
+  const threshold = enter?.when === undefined ? undefined : applyChange(price, enter.when);
+  const falling = enter?.when?.startsWith('-') ?? false;
+  return {
+    ...rest,
+    enter: enter && {
+      below: falling ? threshold : undefined,
+      above: falling ? undefined : threshold,
+      over: enter.over === undefined ? undefined : parseDuration(enter.over),
+    },
+    exit: exit && {
+      takeProfit: exit.takeProfit === undefined ? undefined : parsePercent(exit.takeProfit),
+      stopLoss: exit.stopLoss === undefined ? undefined : parsePercent(exit.stopLoss),
+      after: exit.after === undefined ? undefined : parseDuration(exit.after),
+    },
+  };
+}
+
+/** A path report without its per-tick rows and liquidation list (those are kept in `values`). */
+function summarisePath(r: PathReport) {
+  return {
+    market: r.market,
+    from: r.from,
+    to: r.to,
+    seconds: r.seconds,
+    ticks: r.ticks.length - 1,
+    entered: r.entered,
+    refused: r.refused,
+    exited: r.exited,
+    liquidated: r.liquidated,
+    liquidatedSizeUsd: r.liquidatedSizeUsd,
+    poolValueUsd: r.poolValueUsd,
+    peakUtilisation: r.peakUtilisation[r.market],
+  };
 }
 
 function summariseSettlement(r: SettlementReport) {
