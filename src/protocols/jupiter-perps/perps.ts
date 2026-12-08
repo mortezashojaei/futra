@@ -274,6 +274,38 @@ export class JupiterPerps {
     this.refreshOracles();
   }
 
+  // ------------------------------------------------------------------ pool
+
+  /**
+   * The pool's value in USD as the program computes it (`getAssetsUnderManagement2`): its tokens
+   * at oracle prices, adjusted for traders' unrealised profit and loss. This is what JLP is worth
+   * in total, so its change is what trading did to liquidity providers. Changes nothing.
+   */
+  poolValueUsd(): number {
+    const custodies = this.custodies();
+    const ix = instruction(
+      'getAssetsUnderManagement2',
+      { perpetuals: PERPETUALS, pool: this.pool },
+      { params: { mode: null } },
+    );
+    // The program reads every custody, then every custody's price feed, from the remaining accounts.
+    for (const pubkey of [...custodies.map((c) => c.address), ...custodies.map((c) => c.oracle.address)]) {
+      ix.keys.push({ pubkey, isSigner: false, isWritable: false });
+    }
+    const result = this.fork.simulate([ix]);
+    if (!result.ok) throw new TransactionFailedError(result, 'pool value');
+    const data = Buffer.from(result.returnData);
+    const value = data.readBigUInt64LE(0) + (data.readBigUInt64LE(8) << 64n);
+    return fromBaseUnits(value, USD_DECIMALS);
+  }
+
+  /** The fraction of a custody's tokens locked to back open positions (0 when it holds none). */
+  utilisation(symbol: string): number {
+    const { assets } = this.#decode<CustodyAccount>('Custody', this.custody(symbol).address);
+    const owned = toBigInt(assets.owned);
+    return owned === 0n ? 0 : Number((toBigInt(assets.locked) * 1_000_000n) / owned) / 1_000_000;
+  }
+
   // ------------------------------------------------------------------ traders
 
   /** A local trader with a deterministic address, funded synthetically, e.g. `{ USDC: 1000 }`. */

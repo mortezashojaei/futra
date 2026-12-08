@@ -23,6 +23,8 @@ interface TransactionOutcome {
 
 export interface SuccessfulTransaction extends TransactionOutcome {
   ok: true;
+  /** Bytes the last instruction returned with `set_return_data` (empty when none). */
+  returnData: Uint8Array;
 }
 
 export interface FailedTransaction extends TransactionOutcome {

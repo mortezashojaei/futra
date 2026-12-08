@@ -490,7 +490,13 @@ export class Fork {
       };
       return failed;
     }
-    return { ok: true, signature, logs: raw.logs(), computeUnits: Number(raw.computeUnitsConsumed()) };
+    return {
+      ok: true,
+      signature,
+      logs: raw.logs(),
+      computeUnits: Number(raw.computeUnitsConsumed()),
+      returnData: raw.returnData().data(),
+    };
   }
 
   // ------------------------------------------------------------------ what-if

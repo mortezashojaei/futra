@@ -74,6 +74,7 @@ export interface CustodyAccount {
   permissions: { allowIncreasePosition: boolean };
   decreasePositionBps: BN;
   pricing: { tradeImpactFeeScalar: BN; maxLeverage: BN };
+  assets: { owned: BN; locked: BN };
 }
 
 export interface PositionAccount {
