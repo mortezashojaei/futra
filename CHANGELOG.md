@@ -7,6 +7,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `--alert-within <percent>` on `futra perps position`, `positions` and `recent`: exit code 3 when an
+  open position is within that oracle move of its liquidation price, either side, or is liquidatable
+  now; the positions are named on stderr and in `--json` as `alert: { within, positions }`. For cron
+  jobs and bots.
 - `futra world markets --search <words>` (`-s`): only markets whose title contains every word, any
   case; works with `--settle`. Titles are read 100 markets at a time, largest first, until `-n`
   match. Library: `World.listMarkets(fork, { search })`, `titleMatches()`; MCP `world_markets` takes

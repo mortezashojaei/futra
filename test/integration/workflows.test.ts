@@ -137,6 +137,37 @@ describe.skipIf(!canPrepare(JLP))('scenarios and backtests on Jupiter Perps', ()
     expect(report.closeNow.received).toBeGreaterThan(0);
   });
 
+  it('CLI: --alert-within exits 3 when a position is that close to liquidation', async () => {
+    const fork = Fork.fromSnapshot(base);
+    const perps = await JupiterPerps.load(fork);
+    const alice = perps.createTrader('alice', { USDC: 1000 });
+    const { position } = perps.openPosition(alice, { market: 'SOL', side: 'short', sizeUsd: 1000, collateral: 100 });
+    perps.setPrice('SOL', (perps.liquidationPrice(position) as number) * 0.995);
+    const file = join(mkdtempSync(join(tmpdir(), 'futra-')), 'alert.fsnap');
+    await fork.save(file);
+    const address = position.toBase58();
+
+    const near = capture();
+    expect(await main(['--snapshot', file, '--json', 'perps', 'position', address, '--alert-within', '1%'], near)).toBe(
+      3,
+    );
+    const report = JSON.parse(near.out.join('\n'));
+    expect(report.distance).toBeCloseTo(1 / 0.995 - 1, 3);
+    expect(report.alert).toEqual({ within: 0.01, positions: [address] });
+
+    const far = capture();
+    expect(await main(['--snapshot', file, '--json', 'perps', 'position', address, '--alert-within', '0.2'], far)).toBe(
+      0,
+    );
+    expect(JSON.parse(far.out.join('\n')).alert).toEqual({ within: 0.002, positions: [] });
+
+    const human = capture();
+    expect(await main(['--snapshot', file, 'perps', 'position', address, '--alert-within', '1'], human)).toBe(3);
+    expect(human.err.join('\n')).toContain(
+      `alert: 1 open position within 1% of liquidation or liquidatable now: ${address}`,
+    );
+  });
+
   it('CLI: --price prices a position at a set oracle price, keeping the liquidation price', async () => {
     const fork = Fork.fromSnapshot(base);
     const perps = await JupiterPerps.load(fork);
@@ -237,6 +268,14 @@ describe('CLI errors', () => {
     const io = capture();
     expect(await main(['perps', 'recent', '--price', 'SOL=-100%'], io)).toBe(2);
     expect(io.err.join('\n')).toContain('expected TOKEN=PRICE or TOKEN=±PERCENT%');
+  });
+
+  it('exits 2 on a malformed --alert-within', async () => {
+    for (const within of ['near', '0', '-1', '101%', '']) {
+      const io = capture();
+      expect(await main(['perps', 'recent', '--alert-within', within], io)).toBe(2);
+      expect(io.err.join('\n')).toContain('expected a percentage above 0 and at most 100');
+    }
   });
 
   it('exits 2 on an unknown --sort key', async () => {

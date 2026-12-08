@@ -58,6 +58,23 @@ show. The addresses above will close eventually; run it to get current ones. Row
 first; `--sort distance` puts the positions closest to liquidation (either side) first, and
 `--sort fees` the ones borrow fees will liquidate soonest.
 
+For a cron job or a bot, `--alert-within <percent>` on `perps position`, `positions` and `recent`
+exits `3` when any open position is within that oracle move of its liquidation price (either side)
+or is liquidatable now. It also prints which positions those are, on stderr, and in `--json` as
+`alert.positions`:
+
+```
+$ futra perps positions FhUqgpRnD9X3dqgCop3FUdx4J36wZvpvfdXvCFU9REnF --alert-within 2
+1 position · slot 479040209
+
+  MARKET        SIZE   COLLATERAL     ENTRY    ORACLE   LIQUIDATES AT   DISTANCE   FEES LIQUIDATE IN   PNL IF CLOSED   ADDRESS
+  LONG SOL   $933.66        $9.39   59.0591   59.1056         58.6222     -0.82%           24.1 days          +$0.08   FMsBj84fDAqcVR4gC3Y5YBacF96FUe9Wb96cH5vev3ux
+
+alert: 1 open position within 2% of liquidation or liquidatable now: FMsBj84fDAqcVR4gC3Y5YBacF96FUe9Wb96cH5vev3ux
+$ echo $?
+3
+```
+
 Borrow fees keep moving the liquidation price while a position stays open. `FEES LIQUIDATE IN` is
 how long fees alone take to make the program accept liquidation if prices stay where they are. It
 depends on the price: for the 221.7x BTC long below it read 4.7, 7.8 and 5.4 days in three runs,
@@ -247,6 +264,7 @@ futra perps position <address> --after 7d     # ... and after 7 days of borrow f
 futra perps positions <wallet>               # all of a wallet's positions, with liquidation prices
 futra perps recent -t 100 --sort distance    # closest to liquidation first (also: --sort fees, size)
 futra perps positions <wallet> --price SOL=-5%  # the same table with SOL 5% lower (or SOL=55; repeatable)
+futra perps positions <wallet> --alert-within 2  # exit 3 if a position is within 2% of liquidation
 
 futra world markets -n 10                    # live markets by outstanding YES tokens
 futra world markets -s verstappen --settle   # find markets by title words and settle them
@@ -275,7 +293,8 @@ Global options:
 | `--rpc <url>` | Sets the mainnet RPC to fork from. |
 | `--verbose` | Prints stack traces and program logs on errors. |
 
-Exit codes: `0` success, `1` failure (including a failing scenario), `2` usage error.
+Exit codes: `0` success, `1` failure (including a failing scenario), `2` usage error, `3` a
+position within `--alert-within` of liquidation.
 
 ### Agents (MCP)
 

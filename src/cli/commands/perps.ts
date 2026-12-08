@@ -44,7 +44,12 @@ export function registerPerps(program: Command, cli: CliContext): void {
       'price everything at this oracle price instead of mainnet\'s, e.g. "SOL=55" or "SOL=-5%" (repeatable)',
       collectPrice,
     )
-    .action(async (address: string, options: { after?: number; price?: PriceSpec[] }) => {
+    .option(
+      '--alert-within <percent>',
+      'exit 3 if an open position is within this oracle move of liquidation, or liquidatable now (e.g. "3" or "3%")',
+      parseAlertWithin,
+    )
+    .action(async (address: string, options: { after?: number; price?: PriceSpec[]; alertWithin?: number }) => {
       const jup = await JupiterPerps.load(await cli.fork());
       await jup.fork.fetch([address]);
       if (jup.fork.getAccount(address)?.owner.equals(SystemProgram.programId)) {
@@ -56,10 +61,12 @@ export function registerPerps(program: Command, cli: CliContext): void {
       const row = analyse(jup, position, prices);
       const outlook =
         position.open && options.after !== undefined ? afterFees(jup, position, options.after, row.oraclePrice) : {};
-      cli.output({ slot: jup.fork.forkSlot, ...pricesField(prices), ...row, ...outlook }, () => {
+      const alert = alertField(cli, [row], options.alertWithin);
+      cli.output({ slot: jup.fork.forkSlot, ...pricesField(prices), ...row, ...outlook, ...alert }, () => {
         if (prices.length > 0 && row.open) cli.print(describePrices(prices));
         cli.print(describe(cli, row, outlook, prices.length > 0));
       });
+      reportAlert(cli, alert);
     });
 
   perps
@@ -78,25 +85,34 @@ export function registerPerps(program: Command, cli: CliContext): void {
       'price everything at this oracle price instead of mainnet\'s, e.g. "SOL=55" or "SOL=-5%" (repeatable)',
       collectPrice,
     )
-    .action(async (owner: string, options: { all?: boolean; sort: SortKey; price?: PriceSpec[] }) => {
-      const jup = await JupiterPerps.load(await cli.fork());
-      const positions = (await jup.fetchPositions(owner)).filter((p) => options.all || p.open);
-      await jup.fetchOwnerAccounts(positions.map((p) => p.address));
-      const prices = resolvePrices(jup, options.price ?? []);
-      const rows = sortRows(
-        positions.map((p) => analyse(jup, p, prices)),
-        options.sort,
-      );
-      cli.output({ slot: jup.fork.forkSlot, owner, ...pricesField(prices), positions: rows }, () => {
-        if (rows.length === 0) {
-          cli.print(`no ${options.all ? '' : 'open '}positions for ${owner}`);
-          return;
-        }
-        if (prices.length > 0) cli.print(describePrices(prices));
-        cli.print(`${rows.length} position${rows.length === 1 ? '' : 's'} · slot ${jup.fork.forkSlot}\n`);
-        cli.print(positionTable(rows));
-      });
-    });
+    .option(
+      '--alert-within <percent>',
+      'exit 3 if an open position is within this oracle move of liquidation, or liquidatable now (e.g. "3" or "3%")',
+      parseAlertWithin,
+    )
+    .action(
+      async (owner: string, options: { all?: boolean; sort: SortKey; price?: PriceSpec[]; alertWithin?: number }) => {
+        const jup = await JupiterPerps.load(await cli.fork());
+        const positions = (await jup.fetchPositions(owner)).filter((p) => options.all || p.open);
+        await jup.fetchOwnerAccounts(positions.map((p) => p.address));
+        const prices = resolvePrices(jup, options.price ?? []);
+        const rows = sortRows(
+          positions.map((p) => analyse(jup, p, prices)),
+          options.sort,
+        );
+        const alert = alertField(cli, rows, options.alertWithin);
+        cli.output({ slot: jup.fork.forkSlot, owner, ...pricesField(prices), positions: rows, ...alert }, () => {
+          if (rows.length === 0) {
+            cli.print(`no ${options.all ? '' : 'open '}positions for ${owner}`);
+            return;
+          }
+          if (prices.length > 0) cli.print(describePrices(prices));
+          cli.print(`${rows.length} position${rows.length === 1 ? '' : 's'} · slot ${jup.fork.forkSlot}\n`);
+          cli.print(positionTable(rows));
+        });
+        reportAlert(cli, alert);
+      },
+    );
 
   perps
     .command('recent')
@@ -114,34 +130,94 @@ export function registerPerps(program: Command, cli: CliContext): void {
       'price everything at this oracle price instead of mainnet\'s, e.g. "SOL=55" or "SOL=-5%" (repeatable)',
       collectPrice,
     )
-    .action(async (options: { transactions: number; all?: boolean; sort: SortKey; price?: PriceSpec[] }) => {
-      const { transactions } = options;
-      const jup = await JupiterPerps.load(await cli.fork());
-      const recent = await jup.fetchRecentPositions({ transactions });
-      const positions = recent.positions.filter((p) => options.all || p.open);
-      await jup.fetchOwnerAccounts(positions.map((p) => p.address));
-      const prices = resolvePrices(jup, options.price ?? []);
-      const rows = sortRows(
-        positions.map((p) => analyse(jup, p, prices)),
-        options.sort,
-      );
-      const { read, unread } = recent;
-      cli.output(
-        { slot: jup.fork.forkSlot, transactions, read, unread, ...pricesField(prices), positions: rows },
-        () => {
-          const scanned = `last ${transactions} pool transactions: ${read + unread} succeeded${unread ? `, ${unread} not served by the RPC` : ''}`;
-          if (rows.length === 0) {
-            cli.print(`no ${options.all ? '' : 'open '}positions · ${scanned}`);
-            return;
-          }
-          if (prices.length > 0) cli.print(describePrices(prices));
-          cli.print(
-            `${rows.length} position${rows.length === 1 ? '' : 's'} · ${scanned} · slot ${jup.fork.forkSlot}\n`,
-          );
-          cli.print(positionTable(rows));
-        },
-      );
-    });
+    .option(
+      '--alert-within <percent>',
+      'exit 3 if an open position is within this oracle move of liquidation, or liquidatable now (e.g. "3" or "3%")',
+      parseAlertWithin,
+    )
+    .action(
+      async (options: {
+        transactions: number;
+        all?: boolean;
+        sort: SortKey;
+        price?: PriceSpec[];
+        alertWithin?: number;
+      }) => {
+        const { transactions } = options;
+        const jup = await JupiterPerps.load(await cli.fork());
+        const recent = await jup.fetchRecentPositions({ transactions });
+        const positions = recent.positions.filter((p) => options.all || p.open);
+        await jup.fetchOwnerAccounts(positions.map((p) => p.address));
+        const prices = resolvePrices(jup, options.price ?? []);
+        const rows = sortRows(
+          positions.map((p) => analyse(jup, p, prices)),
+          options.sort,
+        );
+        const { read, unread } = recent;
+        const alert = alertField(cli, rows, options.alertWithin);
+        cli.output(
+          { slot: jup.fork.forkSlot, transactions, read, unread, ...pricesField(prices), positions: rows, ...alert },
+          () => {
+            const scanned = `last ${transactions} pool transactions: ${read + unread} succeeded${unread ? `, ${unread} not served by the RPC` : ''}`;
+            if (rows.length === 0) {
+              cli.print(`no ${options.all ? '' : 'open '}positions · ${scanned}`);
+              return;
+            }
+            if (prices.length > 0) cli.print(describePrices(prices));
+            cli.print(
+              `${rows.length} position${rows.length === 1 ? '' : 's'} · ${scanned} · slot ${jup.fork.forkSlot}\n`,
+            );
+            cli.print(positionTable(rows));
+          },
+        );
+        reportAlert(cli, alert);
+      },
+    );
+}
+
+/** Exit code when `--alert-within` finds a position near liquidation. */
+export const ALERT_EXIT_CODE = 3;
+
+/**
+ * Whether an open position is within `within` (a fraction) of its liquidation price, either side, or
+ * already liquidatable at these prices.
+ */
+export function nearLiquidation(
+  row: Pick<PositionRow, 'open' | 'distance' | 'liquidatableByFeesIn'>,
+  within: number,
+): boolean {
+  if (!row.open) return false;
+  return row.liquidatableByFeesIn === 0 || (row.distance !== null && Math.abs(row.distance) <= within);
+}
+
+interface AlertField {
+  alert?: { within: number; positions: string[] };
+}
+
+/** The `--alert-within` result for `--json`, and the exit code it sets. */
+function alertField(cli: CliContext, rows: readonly PositionRow[], within: number | undefined): AlertField {
+  if (within === undefined) return {};
+  const positions = rows.filter((r) => nearLiquidation(r, within)).map((r) => r.address);
+  if (positions.length > 0) cli.exitCode = ALERT_EXIT_CODE;
+  return { alert: { within, positions } };
+}
+
+function reportAlert(cli: CliContext, { alert }: AlertField): void {
+  if (!alert || cli.options.json) return;
+  const threshold = `within ${Number((alert.within * 100).toFixed(4))}% of liquidation`;
+  const n = alert.positions.length;
+  if (n === 0) cli.note(`\nno open position ${threshold}`);
+  else
+    cli.io.stderr(
+      `\nalert: ${n} open position${n === 1 ? '' : 's'} ${threshold} or liquidatable now: ${alert.positions.join(', ')}`,
+    );
+}
+
+function parseAlertWithin(value: string): number {
+  const n = Number(value.endsWith('%') ? value.slice(0, -1) : value);
+  if (value.trim() === '' || !Number.isFinite(n) || n <= 0 || n > 100)
+    throw new InvalidArgumentError(`expected a percentage above 0 and at most 100, e.g. "3" or "3%", got "${value}"`);
+  return n / 100;
 }
 
 const SORT_KEYS = ['size', 'distance', 'fees'] as const;

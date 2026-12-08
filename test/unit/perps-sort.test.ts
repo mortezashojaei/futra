@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sortRows } from '../../src/cli/commands/perps.js';
+import { nearLiquidation, sortRows } from '../../src/cli/commands/perps.js';
 
 const row = (name: string, sizeUsd: number, distance: number | null, liquidatableByFeesIn: number | null) => ({
   name,
@@ -33,5 +33,26 @@ describe('sortRows', () => {
   it('does not modify its input', () => {
     sortRows(rows, 'distance');
     expect(rows[0]?.name).toBe('big-far');
+  });
+});
+
+describe('nearLiquidation', () => {
+  const at = (distance: number | null, liquidatableByFeesIn: number | null, open = true) => ({
+    open,
+    distance,
+    liquidatableByFeesIn,
+  });
+
+  it('flags open positions within the threshold on either side', () => {
+    expect(nearLiquidation(at(-0.02, null), 0.03)).toBe(true);
+    expect(nearLiquidation(at(0.03, null), 0.03)).toBe(true);
+    expect(nearLiquidation(at(-0.031, 86_400), 0.03)).toBe(false);
+  });
+
+  it('flags a position the program would liquidate now, and never a closed one', () => {
+    expect(nearLiquidation(at(null, 0), 0.01)).toBe(true);
+    expect(nearLiquidation(at(-0.5, 0), 0.01)).toBe(true);
+    expect(nearLiquidation(at(0.001, 0, false), 0.01)).toBe(false);
+    expect(nearLiquidation(at(null, null), 1)).toBe(false);
   });
 });
