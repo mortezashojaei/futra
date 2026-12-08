@@ -138,7 +138,7 @@ describe.skipIf(!canPrepare(CACHE, { needsGpa: true }))('World prediction market
     expect(report.refusals).toEqual([]);
     expect(report.walletsPaid).toBe(plain.walletsPaid + plain.refusals.length);
     expect(report.totalPaid).toBeCloseTo(report.owedToWallets, 4);
-    expect(report.cashAccountsCreated).toBeGreaterThanOrEqual(plain.refusals.length);
+    expect(report.cashAccountsCreated).toBe(plain.refusals.length);
     expect(report.cashAccountRent).toBeCloseTo(
       (report.cashAccountsCreated * Number(fork.rentExempt(CASH_ACCOUNT_SIZE))) / LAMPORTS_PER_SOL,
       9,

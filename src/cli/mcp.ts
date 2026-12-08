@@ -85,7 +85,9 @@ export const TOOLS: Record<string, Tool> = {
       createCashAccounts: z
         .boolean()
         .optional()
-        .describe('with settle: create missing CASH accounts before the payouts, and report how many and their rent'),
+        .describe(
+          'with settle: create the missing CASH account of each refused winner and pay again; reports how many and their rent',
+        ),
     }),
     argv: (a) => [
       'world',
@@ -108,7 +110,7 @@ export const TOOLS: Record<string, Tool> = {
       createCashAccounts: z
         .boolean()
         .optional()
-        .describe("create each payout receiver's missing CASH account before its payout"),
+        .describe('create the missing CASH account of each refused winner and pay again'),
     }),
     argv: (a) => [
       'world',

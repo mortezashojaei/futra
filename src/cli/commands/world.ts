@@ -12,7 +12,10 @@ export function registerWorld(program: Command, cli: CliContext): void {
     .description('live markets with the most outstanding YES tokens (needs getProgramAccounts)')
     .option('-n, --limit <count>', 'how many', parseCount, 15)
     .option('--settle', 'also settle each market both ways on the fork and report refused payouts')
-    .option('--create-cash-accounts', 'with --settle: create missing CASH accounts before the payouts');
+    .option(
+      '--create-cash-accounts',
+      'with --settle: create the missing CASH account of each refused winner and pay again',
+    );
   markets.action(async (options: { limit: number; settle?: boolean; createCashAccounts?: boolean }) => {
     if (options.createCashAccounts && !options.settle) {
       markets.error('error: --create-cash-accounts needs --settle');
@@ -68,7 +71,7 @@ export function registerWorld(program: Command, cli: CliContext): void {
             wallets > 0 ? `, ${plural(wallets, 'wallet')} and ${formatNumber(amount)} CASH in all` : ''
           }${
             createCashAccounts
-              ? `, with ${plural(accounts, 'missing CASH account')} created first (${formatNumber(rent, 8)} SOL rent)`
+              ? `, after creating ${plural(accounts, 'missing CASH account')} (${formatNumber(rent, 8)} SOL rent)`
               : ''
           }`,
         );
@@ -119,7 +122,7 @@ export function registerWorld(program: Command, cli: CliContext): void {
     .argument('<address>', 'market account')
     .option('--outcome <outcome>', 'YES, NO or both', parseOutcome, 'both')
     .option('--refused', 'list each wallet the program refuses to pay')
-    .option('--create-cash-accounts', "create each payout receiver's missing CASH account before its payout")
+    .option('--create-cash-accounts', 'create the missing CASH account of each refused winner and pay again')
     .action(
       async (
         address: string,
@@ -170,7 +173,7 @@ function describeSettlement(cli: CliContext, r: SettlementReport): string {
   );
   if (r.cashAccountsCreated > 0) {
     lines.push(
-      `  accounts    created ${r.cashAccountsCreated} missing CASH accounts first, ${formatNumber(r.cashAccountRent, 8)} SOL rent`,
+      `  accounts    created ${plural(r.cashAccountsCreated, 'missing CASH account')} for refused winners, ${formatNumber(r.cashAccountRent, 8)} SOL rent`,
     );
   }
   for (const f of r.refused) {

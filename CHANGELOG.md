@@ -11,18 +11,19 @@ and the project uses [Semantic Versioning](https://semver.org/).
   per outcome, the wallets and CASH the program refuses to pay. On the 10 largest live markets at
   slot 478880559 it refuses winners in 9 if YES wins (158 wallets, 8,247.40 CASH). The MCP
   `world_markets` tool takes `settle`.
-- `futra world markets --settle --create-cash-accounts`: the same, with each market's missing CASH
-  accounts created before the payouts, and the accounts and rent that takes. At slot 478888480 the
-  program then pays every winner in the 10 largest markets (353 accounts, 0.54335172 SOL if YES
+- `futra world markets --settle --create-cash-accounts`: the same, paying each refused winner again
+  after creating its missing CASH account, with the accounts and rent that takes. At slot 478896402
+  the program then pays every winner in the 10 largest markets (158 accounts, 0.24319992 SOL if YES
   wins). The MCP `world_markets` tool takes `createCashAccounts`.
 - `futra perps recent` and `JupiterPerps.fetchRecentPositions()`: open positions found in the JLP
   pool's latest transactions, with the program's liquidation prices. Needs no `getProgramAccounts`,
   so it runs on the public endpoint.
 - `futra world settle --refused` and `SettlementReport.refusals`: each wallet the program refuses
   to pay, with its amount and the program's error. `--json` output includes the list.
-- `futra world settle --create-cash-accounts` and `settle(outcome, { createCashAccounts })`: create
-  each payout receiver's missing CASH account before its payout. On market `HcibqECN…` the program
-  then pays all 302 winning wallets instead of 226.
+- `futra world settle --create-cash-accounts` and `settle(outcome, { createCashAccounts })`: when the
+  program refuses a payout and the receiver has no CASH account, create it and send the payout again,
+  so the reported accounts and rent are what the fix costs. On market `HcibqECN…` the program then
+  pays all 302 winning wallets instead of 226, after creating 76 accounts (0.11698224 SOL).
 - `futra perps position --after <duration>` and `JupiterPerps.secondsToLiquidation()`: how long borrow
   fees alone take to make a position liquidatable at today's prices, and the program's liquidation
   price after up to 30 days of fees.

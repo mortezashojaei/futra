@@ -92,7 +92,7 @@ export interface SettlementReport {
   refusals: { user: string; reason: string; amount: number }[];
   /** Winning wallets with no World user settings (the program pays the wallet itself). */
   walletsWithoutSettings: number;
-  /** CASH token accounts created for payout receivers before their payout (`createCashAccounts`). */
+  /** CASH token accounts created for refused payout receivers before a second attempt (`createCashAccounts`). */
   cashAccountsCreated: number;
   /** SOL locked as rent in those accounts. */
   cashAccountRent: number;
@@ -450,9 +450,11 @@ export class World {
    * Uses the holders in the fork (see `fetchHolders`). Leaves the fork settled; wrap the call in
    * `fork.sandbox` to compare outcomes from the same state.
    *
-   * With `createCashAccounts`, a receiver without a CASH token account gets one first (rent paid
-   * by the fork's payer, synthetic): the program then never has to fund it from the closed outcome
-   * account, which is what each of its refusals is about.
+   * With `createCashAccounts`, when the program refuses a payout and the receiver has no CASH token
+   * account, one is created (rent paid by the fork's payer, synthetic) and the payout is sent again:
+   * the program then does not have to fund it from the closed outcome account, which is what each
+   * of its refusals is about. Only refused receivers get an account, so `cashAccountRent` is what
+   * the fix costs.
    */
   settle(
     outcome: OutcomeSide,
@@ -496,14 +498,15 @@ export class World {
       owed += units(holder.amount);
       if (!this.hasUserSettings(holder.owner)) report.walletsWithoutSettings++;
       if (!resolution.ok) continue;
-      if (createCashAccounts) {
-        const created = this.#createCashAccount(this.payoutReceiver(holder.owner), before.cashMint);
+      let r = this.redeem(holder.owner);
+      if (createCashAccounts && r.result && !r.result.ok) {
+        const created = this.#createCashAccount(r.receiver, before.cashMint);
         if (created > 0n) {
           report.cashAccountsCreated++;
           rent += created;
+          r = this.redeem(holder.owner);
         }
       }
-      const r = this.redeem(holder.owner);
       if (r.result?.ok) {
         report.walletsPaid++;
         paid += units(r.paid);
