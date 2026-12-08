@@ -203,6 +203,68 @@ export const WorldStep = z.discriminatedUnion('do', [
     .object({ do: z.literal('expectSolvent'), outcome: z.enum(['YES', 'NO']), solvent: z.boolean().default(true) })
     .strict()
     .describe('Assert whether the vault covers every winning token for an outcome (changes nothing)'),
+  z
+    .object({
+      do: z.literal('crowd'),
+      name,
+      traders: z.number().int().min(1).max(1_000),
+      side: z.enum(['YES', 'NO']),
+      stake: Range.describe('CASH each trader spends buying from the market maker: a number or { min, max }'),
+      enter: z
+        .object({
+          when: PriceChange.optional().describe(
+            'Buy once the price of their side has moved this far from now: "-20%" waits for a 20% fall, "+0.1" for a rise of 0.10',
+          ),
+          over: Duration.optional().describe('Spread entries evenly over this long'),
+        })
+        .strict()
+        .optional()
+        .describe('Default: everyone buys now'),
+      exit: z
+        .object({
+          takeProfit: Percent.optional().describe(
+            'Sell once the price of their side has risen this far from what they paid',
+          ),
+          stopLoss: Percent.optional().describe('Sell once it has fallen this far'),
+          after: Duration.optional().describe('Sell after holding this long'),
+        })
+        .strict()
+        .optional()
+        .describe('Default: hold to resolution'),
+    })
+    .strict()
+    .describe(
+      "Add traders who buy one side from World's market maker. They act on the ticks of path steps; the maker's program fills or refuses every trade",
+    ),
+  z
+    .object({
+      do: z.literal('path'),
+      to: z.number().gt(0).lt(1).optional().describe("The maker's fair price of YES at the end, between 0 and 1"),
+      change: PriceChange.optional().describe('Or the move from the current fair price: "+0.2" or "+50%"'),
+      over: Duration,
+      every: Duration.optional().describe('Time between ticks (default: 24 ticks over the path)'),
+      as: name.optional().describe('Name to record the path report under (default "path:1", "path:2", ...)'),
+    })
+    .strict()
+    .refine((s) => (s.to === undefined) !== (s.change === undefined), {
+      message: 'path needs exactly one of to, change',
+    })
+    .describe(
+      "Move the maker's fair price of YES in a straight line, tick by tick; at each tick crowds sell, then buy",
+    ),
+  z
+    .object({
+      do: z.literal('expectCrowd'),
+      crowd: name,
+      metric: z.enum(['entered', 'holding', 'sold', 'refused', 'pnlUsd']),
+      ...Bounds,
+    })
+    .strict()
+    .describe('Assert a number about a crowd: how many entered, hold, sold or were refused, or its PnL'),
+  z
+    .object({ do: z.literal('expectMaker'), metric: z.enum(['pnlIfYes', 'pnlIfNo', 'cashChange']), ...Bounds })
+    .strict()
+    .describe("Assert the market maker's result in this market: its PnL if YES or NO wins, or its CASH change"),
 ]);
 
 const header = {

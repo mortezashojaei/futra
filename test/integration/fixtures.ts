@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, renameSync } from 'node:fs';
-import { Fork, readSnapshot, type Snapshot, World } from '../../src/index.js';
+import { Fork, readSnapshot, type Snapshot, World, WorldMaker } from '../../src/index.js';
 
 /**
  * Integration tests run against original mainnet programs. The first run forks mainnet and
@@ -51,5 +51,25 @@ export function worldSnapshot(): Promise<Snapshot> {
       fork.setLabel(label, market.toBase58());
     }
     if (!fork.label(STANDALONE)) throw new Error('no live standalone World market with wallet holders found');
+  });
+}
+
+export const WORLD_MAKER_CACHE = `${CACHE_DIR}/world-maker.fsnap`;
+export const MAKER_MARKET = 'test:maker-market';
+
+/**
+ * A live World market that World's market maker is quoting (it sells YES for CASH), with the maker
+ * loaded. Markets come and go, so the first of the largest that trades is taken.
+ */
+export function worldMakerSnapshot(): Promise<Snapshot> {
+  return cachedSnapshot(WORLD_MAKER_CACHE, async (fork) => {
+    for (const { market } of await World.listMarkets(fork, { limit: 40 })) {
+      const world = await World.load(fork, market);
+      const maker = await WorldMaker.load(world).catch(() => null);
+      if (!maker || maker.quote('YES', 'buy', 1) === null) continue;
+      fork.setLabel(MAKER_MARKET, market.toBase58());
+      return;
+    }
+    throw new Error('no live World market where the market maker sells YES was found');
   });
 }

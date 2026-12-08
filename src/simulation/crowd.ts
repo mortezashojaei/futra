@@ -28,20 +28,27 @@ export interface CrowdExit {
   after?: number;
 }
 
-export interface CrowdSpec {
+/** What every crowd has, whatever it trades: how many, how big, when they come and go. */
+export interface CrowdRules {
   name: string;
   /** How many traders, 1 to 1,000. */
   traders: number;
+  /** Size per trader, in USD (perps notional, or a prediction-market stake in CASH). */
+  sizeUsd: Range;
+  /** Size over collateral, for leveraged markets (default 1). */
+  leverage?: Range;
+  enter?: CrowdEntry;
+  exit?: CrowdExit;
+}
+
+/** A crowd on a Jupiter Perps market. */
+export interface CrowdSpec extends CrowdRules {
   market: string;
   side: Side;
-  /** Position size per trader, in USD. */
-  sizeUsd: Range;
   /** Size over collateral; the program enforces its own maximum. */
   leverage: Range;
   /** Stablecoin for short collateral (default USDC). Longs post the market's token. */
   collateralToken?: string;
-  enter?: CrowdEntry;
-  exit?: CrowdExit;
 }
 
 export interface MemberPlan {
@@ -55,7 +62,7 @@ export interface MemberPlan {
 export const MAX_CROWD = 1_000;
 
 /** Each trader's size, leverage and entry time. Seeded by the crowd's name. */
-export function planCrowd(spec: CrowdSpec, now: number): MemberPlan[] {
+export function planCrowd(spec: CrowdRules, now: number): MemberPlan[] {
   if (!Number.isInteger(spec.traders) || spec.traders < 1 || spec.traders > MAX_CROWD) {
     throw new RangeError(`a crowd has 1 to ${MAX_CROWD} traders, got ${spec.traders}`);
   }
@@ -68,7 +75,7 @@ export function planCrowd(spec: CrowdSpec, now: number): MemberPlan[] {
   return Array.from({ length: spec.traders }, (_, index) => ({
     index,
     sizeUsd: draw(spec.sizeUsd, 2),
-    leverage: draw(spec.leverage, 2),
+    leverage: draw(spec.leverage ?? 1, 2),
     enterAt: now + Math.round((over * index) / spec.traders),
   }));
 }

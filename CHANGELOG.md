@@ -23,6 +23,16 @@ and the project uses [Semantic Versioning](https://semver.org/).
   `parsePercent`; `JupiterPerps.poolValueUsd()` (the program's `getAssetsUnderManagement2`) and
   `utilisation(symbol)`; `SuccessfulTransaction.returnData`.
 - Examples: `crowd-crash.json` and `real-positions-crash.json`.
+- World market simulation. `WorldMaker` runs World's market maker (JanusFI's `JanusXpm…` program)
+  from its mainnet binary: `buy` and `sell` mint and burn complete sets through World's `split` and
+  `merge`, `quote` prices a trade in a sandbox, `setFairPrice` writes the maker's oracle, and
+  `inventory` reads its holdings. World scenarios gain `crowd` (YES or NO buyers with a CASH
+  `stake`, entry and exit rules), `path` (the maker's fair price of YES over time), `expectCrowd` and
+  `expectMaker` (its PnL if YES or NO wins). Refused trades are counted by the maker's error code.
+  `futra run` prints the timeline (fair price, the maker's ask and bid, supply, vault, its NO), the
+  crowds and the maker's exposure. Example: `world-crowd.json`.
+- `futra run`'s simulation output moved to `cli/simulation-output.ts`; `CrowdRules` is the part of a
+  crowd every market shares.
 
 ## [0.2.0] - 2026-12-08
 

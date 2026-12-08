@@ -120,4 +120,36 @@ describe('durations and price changes', () => {
     expect(() => parsePercent('-5%')).toThrow(RangeError);
     expect(() => parsePercent('5')).toThrow(RangeError);
   });
+
+  it('reads World crowds, paths and maker expectations', () => {
+    const world = (steps: unknown[]) => ({
+      name: 't',
+      protocol: 'world',
+      market: 'HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz',
+      steps,
+    });
+    const s = parseScenario(
+      world([
+        {
+          do: 'crowd',
+          name: 'c',
+          traders: 3,
+          side: 'YES',
+          stake: { min: 1, max: 5 },
+          enter: { when: '+0.1' },
+          exit: { takeProfit: '50%' },
+        },
+        { do: 'path', to: 0.4, over: '7d' },
+        { do: 'expectCrowd', crowd: 'c', metric: 'holding', min: 1 },
+        { do: 'expectMaker', metric: 'pnlIfYes', max: 0 },
+      ]),
+    );
+    expect(s.steps.map((step) => step.do)).toEqual(['crowd', 'path', 'expectCrowd', 'expectMaker']);
+    expect(issues(world([{ do: 'path', to: 1.2, over: '1d' }]))[0]).toMatch(/^steps\.0\.to/);
+    expect(issues(world([{ do: 'crowd', name: 'c', traders: 1, side: 'MAYBE', stake: 1 }]))[0]).toMatch(
+      /^steps\.0\.side/,
+    );
+    // Perps-only steps and fields stay out of World scenarios.
+    expect(issues(world([{ do: 'crowd', name: 'c', traders: 1, side: 'YES', stake: 1, leverage: 2 }]))).not.toEqual([]);
+  });
 });

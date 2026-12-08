@@ -5,9 +5,10 @@ import type { Fork } from '../core/fork.js';
 import type { Impersonation } from '../core/provenance.js';
 import type { Snapshot } from '../core/snapshot.js';
 import { JupiterPerps, type Trader } from '../protocols/jupiter-perps/index.js';
-import { type SettlementReport, World } from '../protocols/world/index.js';
+import { type SettlementReport, World, WorldMaker } from '../protocols/world/index.js';
 import type { CrowdSpec } from '../simulation/crowd.js';
 import { type PathReport, PerpsSimulation } from '../simulation/perps.js';
+import { type WorldPathReport, WorldSimulation } from '../simulation/world.js';
 import {
   applyChange,
   type PerpsScenario,
@@ -327,10 +328,13 @@ class PerpsDriver implements Driver<PerpsStep> {
 class WorldDriver implements Driver<WorldStep> {
   readonly #holders = new Map<string, PublicKey>();
   readonly #timeline: Timeline;
+  #paths = 0;
 
   private constructor(
     private readonly world: World,
     private readonly values: Record<string, unknown>,
+    /** Present when the scenario simulates trading (crowds or paths). */
+    private readonly market: WorldSimulation | null,
   ) {
     this.#timeline = new Timeline(world.fork, (seconds) => world.fork.advance(seconds));
   }
@@ -338,7 +342,14 @@ class WorldDriver implements Driver<WorldStep> {
   static async create(fork: Fork, scenario: WorldScenario, values: Record<string, unknown>): Promise<WorldDriver> {
     const world = await World.load(fork, scenario.market);
     if (scenario.holders === 'mainnet') await world.fetchHolders();
-    return new WorldDriver(world, values);
+    const trades = scenario.steps.some((s) => ['crowd', 'path', 'expectCrowd', 'expectMaker'].includes(s.do));
+    const market = trades ? new WorldSimulation(await WorldMaker.load(world)) : null;
+    return new WorldDriver(world, values, market);
+  }
+
+  #simulation(): WorldSimulation {
+    if (!this.market) throw new FutraError('this scenario has no crowds');
+    return this.market;
   }
 
   run(step: WorldStep): Record<string, unknown> {
@@ -380,6 +391,57 @@ class WorldDriver implements Driver<WorldStep> {
         assertBounds(`${step.holder}'s CASH`, cash, step);
         return { cash };
       }
+      case 'crowd': {
+        const { do: _, stake, enter, exit, ...rest } = step;
+        const sim = this.#simulation();
+        const price = step.side === 'YES' ? sim.maker.fairPrice() : 1 - sim.maker.fairPrice();
+        const summary = sim.addCrowd({
+          ...rest,
+          sizeUsd: stake,
+          enter: enter && {
+            ...thresholdEntry(enter.when, price),
+            over: enter.over === undefined ? undefined : parseDuration(enter.over),
+          },
+          exit: exit && exitRules(exit),
+        });
+        return {
+          crowd: summary.name,
+          side: summary.side,
+          traders: summary.traders,
+          entered: summary.entered,
+          waiting: summary.waiting,
+          refused: summary.refused,
+        };
+      }
+      case 'path': {
+        const sim = this.#simulation();
+        const to = step.to ?? applyChange(sim.maker.fairPrice(), step.change as string);
+        if (!(to > 0 && to < 1)) throw new FutraError(`the fair price must stay between 0 and 1, got ${to}`);
+        const report = sim.path({
+          to,
+          seconds: parseDuration(step.over),
+          every: step.every === undefined ? undefined : parseDuration(step.every),
+        });
+        const name = step.as ?? `path:${++this.#paths}`;
+        this.values[name] = report;
+        return { recordedAs: name, ...summariseWorldPath(report) };
+      }
+      case 'expectCrowd': {
+        const summary = this.#simulation().crowd(step.crowd, { quote: step.metric === 'pnlUsd' });
+        const value =
+          step.metric === 'sold'
+            ? Object.values(summary.sold).reduce((a, b) => a + b, 0)
+            : step.metric === 'refused'
+              ? Object.values(summary.refused).reduce((a, b) => a + b, 0)
+              : summary[step.metric];
+        assertBounds(`crowd "${step.crowd}" ${step.metric}`, value, step);
+        return { [step.metric]: value };
+      }
+      case 'expectMaker': {
+        const value = this.#simulation().makerExposure()[step.metric];
+        assertBounds(`the market maker's ${step.metric}`, value, step);
+        return { [step.metric]: value };
+      }
       case 'expectSolvent': {
         const report = world.fork.sandbox(() => world.settle(step.outcome));
         if (report.solvent !== step.solvent) {
@@ -398,7 +460,7 @@ class WorldDriver implements Driver<WorldStep> {
     const holders: Record<string, unknown> = {};
     for (const [name, wallet] of this.#holders)
       holders[name] = { wallet: wallet.toBase58(), ...this.world.position(wallet) };
-    return {
+    const state = {
       market: s.address.toBase58(),
       resolved: s.resolved,
       outcomeBps: s.outcomeBps,
@@ -406,6 +468,13 @@ class WorldDriver implements Driver<WorldStep> {
       yesSupply: s.yesSupply,
       noSupply: s.noSupply,
       holders,
+    };
+    if (!this.market) return state;
+    return {
+      ...state,
+      fairPrice: this.market.maker.fairPrice(),
+      crowds: this.market.crowds(),
+      maker: this.market.makerExposure(),
     };
   }
 
@@ -419,20 +488,46 @@ class WorldDriver implements Driver<WorldStep> {
 /** A scenario crowd step in the simulation's units: prices, fractions and seconds. */
 function crowdSpec(step: Omit<Extract<PerpsStep, { do: 'crowd' }>, 'do'>, price: number): CrowdSpec {
   const { enter, exit, ...rest } = step;
-  const threshold = enter?.when === undefined ? undefined : applyChange(price, enter.when);
-  const falling = enter?.when?.startsWith('-') ?? false;
   return {
     ...rest,
     enter: enter && {
-      below: falling ? threshold : undefined,
-      above: falling ? undefined : threshold,
+      ...thresholdEntry(enter.when, price),
       over: enter.over === undefined ? undefined : parseDuration(enter.over),
     },
-    exit: exit && {
-      takeProfit: exit.takeProfit === undefined ? undefined : parsePercent(exit.takeProfit),
-      stopLoss: exit.stopLoss === undefined ? undefined : parsePercent(exit.stopLoss),
-      after: exit.after === undefined ? undefined : parseDuration(exit.after),
-    },
+    exit: exit && exitRules(exit),
+  };
+}
+
+/** `"-8%"` from `price`: enter at or below the result; `"+3%"`: at or above it. */
+function thresholdEntry(when: string | undefined, price: number): { below?: number; above?: number } {
+  if (when === undefined) return {};
+  const threshold = applyChange(price, when);
+  return when.startsWith('-') ? { below: threshold } : { above: threshold };
+}
+
+function exitRules(exit: { takeProfit?: string; stopLoss?: string; after?: string | number }) {
+  return {
+    takeProfit: exit.takeProfit === undefined ? undefined : parsePercent(exit.takeProfit),
+    stopLoss: exit.stopLoss === undefined ? undefined : parsePercent(exit.stopLoss),
+    after: exit.after === undefined ? undefined : parseDuration(exit.after),
+  };
+}
+
+/** A World path report without its per-tick rows (those are kept in `values`). */
+function summariseWorldPath(r: WorldPathReport) {
+  const last = r.ticks[r.ticks.length - 1];
+  return {
+    from: r.from,
+    to: r.to,
+    seconds: r.seconds,
+    ticks: r.ticks.length - 1,
+    entered: r.entered,
+    refused: r.refused,
+    sold: r.sold,
+    exitRefused: r.exitRefused,
+    yesSupply: last?.yesSupply,
+    vaultCash: last?.vaultCash,
+    maker: r.maker,
   };
 }
 

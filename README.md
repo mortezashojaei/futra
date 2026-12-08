@@ -31,6 +31,9 @@ did not come from mainnet is logged.
   - Resolve any live market as its operator and push every payout.
   - Before the event ends, see whether the vault covers every winner.
   - See which wallets the program would refuse to pay.
+  - Simulate trading before the event: crowds buy and sell through World's real market maker as
+    belief moves, and the report shows what the maker fills or refuses, and what it stands to lose
+    under each outcome.
 
 ```
 $ futra perps recent -t 40
@@ -495,7 +498,7 @@ Steps available to every protocol: `advance` (`"by": "30d"`), `snapshot`, `resto
 | Protocol | Steps |
 |---|---|
 | `jupiter-perps` | `open`, `close`, `price` (`set`, `change: "+5%"` or `toLiquidation`), `liquidate`, `liquidationPrice`, `expect`, `expectBalance`; to simulate a market, `crowd`, `path`, `expectCrowd` |
-| `world` | `holder`, `resolve`, `redeem`, `settle`, `expectCash`, `expectSolvent` |
+| `world` | `holder`, `resolve`, `redeem`, `settle`, `expectCash`, `expectSolvent`; to simulate a market, `crowd`, `path`, `expectCrowd`, `expectMaker` |
 
 The report includes:
 
@@ -599,6 +602,65 @@ real mainnet positions: 14 of 53 liquidated by the program
 Crowds are seeded by their names, so a scenario reproduces bit for bit, state hash included. In code,
 `PerpsSimulation` does the same work: `addCrowd`, `watch`, `path`, `act`, `crowds`, `pool`.
 
+### Prediction markets
+
+A World market trades long before it resolves. Users buy and sell through DFlow, which routes to
+World's market maker (JanusFI, program `JanusXpm…`). Futra runs that maker's original program: a buy
+mints complete sets through World's own `split` and the maker keeps the other side, a sell burns them
+through `merge`, and the maker prices both around the fair price in its oracle. So in a World
+scenario:
+
+- a `crowd` buys YES or NO with a CASH `stake`, and can sell back on take-profit, stop-loss or time;
+- a `path` moves the maker's fair price of YES (0 to 1) tick by tick;
+- `settle` resolves the market and the program pays every winning wallet, crowds included.
+
+Fills, price impact and refusals are the maker's own. A refusal is reported by its error code: the
+maker publishes no IDL, so the codes have no names.
+
+```
+$ futra run examples/scenarios/world-crowd.json
+✓  0 crowd            "early believers": 20 YES buyers · 20 bought · 0 waiting
+✓  1 crowd            "latecomers": 60 YES buyers · 0 bought · 60 waiting
+✓  2 crowd            "doubters": 20 NO buyers · 0 bought · 0 waiting · 20 refused (20 maker error 6201)
+✓  3 path             rally: YES 0.10% → 25.0% over 30 days (30 ticks) · 24 bought · 0 sold · 36 refused · maker -$79,535.19 if YES, +$6,481.25 if NO
+...
+
+rally  YES 0.10% → 25.0% over 30 days
+  TIME    FAIR YES       ASK       BID   YES SUPPLY      VAULT   MAKER NO   BOUGHT   SOLD   REFUSED
+  +0:00      0.10%      2.0%   refused       56,766    $56.77k     53,819
+  +6d         5.1%      7.0%   refused       56,766    $56.77k     53,819                         1
+  +7d         5.9%      7.8%   refused       56,766    $56.77k     53,819                         2
+  +8d         6.7%      8.7%   refused       56,766    $56.77k     53,819                         2
+  +9d         7.6%      9.5%   refused       56,766    $56.77k     53,819                         2
+  +10d        8.4%     10.3%   refused       56,766    $56.77k     53,819                         4
+  +11d        9.2%     11.1%   refused       56,766    $56.77k     53,819                         5
+  +12d       10.1%     12.0%   refused       56,766    $56.77k     53,819                         3
+  +13d       10.9%   refused   refused      102,946   $102.95k    100,000       24               37
+  +30d       25.0%   refused   refused      102,946   $102.95k    100,000
+
+crowds
+  CROWD             SIDE   TRADERS   BOUGHT   HOLDING   TOOK PROFIT   STOPPED OUT   TIMED OUT   REFUSED               EXIT REFUSED             STAKED           PNL
+  early believers   YES         20       20        20                                                                 20 maker error 6201     $583.85   +$39,251.83
+  latecomers        YES         60       24        24                                           36 maker error 6306                         $6,594.17   +$39,930.28
+  doubters          NO          20        0         0                                           20 maker error 6201                             $0.00        +$0.00
+  PNL: CASH now (payouts included) minus stakes
+
+market maker in this market: CASH -$79,535.19, YES +0.00, NO +86,016.44 · makes -$79,535.19 if YES wins, +$6,481.25 if NO wins
+```
+
+On this market, the largest on World ("Alexander Albon wins DC26"), the maker:
+
+- sells YES at a spread above its fair price, as long as it holds under 100,000 NO there: 24
+  latecomers get in before it stops, and 36 are refused (`6306`);
+- will not buy YES back or sell NO on this market (`6201`), so the early believers' take-profit
+  never fills and they hold to resolution;
+- pays DFlow's router a fee on each fill;
+- ends up short 86,016 YES: it loses $79,535 if YES wins and makes $6,481 if NO wins.
+
+What the maker allows differs by market and changes over time; another market may sell NO and buy
+back. `WorldMaker` (`buy`, `sell`, `quote`, `setFairPrice`, `inventory`) and `WorldSimulation`
+(`addCrowd`, `path`, `act`, `crowds`, `makerExposure`) do the same in code.
+
 ## Backtesting
 
 ```js
@@ -649,6 +711,7 @@ This is **price-path replay on current pool state**, not historical replay. See 
 | Every World resolution, burn and payout | Synthetic World holders: balance, both supplies and vault collateral |
 | SPL Token, Token-2022 and Associated Token Account behaviour | The outcome you choose to resolve |
 | Every crowd trade's fill, refusal and liquidation; the pool's value | Crowd behaviour (entry and exit rules) and the price path |
+| World's market maker (`JanusXpm…`): every buy, sell, `split`, `merge` and refusal | The maker's fair price and oracle timestamps; DFlow's router signature (impersonated) |
 
 Signature verification is off for the whole VM, but programs still enforce their `is_signer`,
 owner and authority checks. For example, impersonating someone other than the token owner still
@@ -658,9 +721,13 @@ fails. The tests cover this.
 
 - **Two protocols:** Jupiter Perps (JLP pool) and World. Drift's production program no longer runs
   the protocol (see [research](docs/RESEARCH.md)).
-- **World: settlement only.**
-  - Buying goes through DFlow and World's market maker (JanusFI), which are not forked.
-    Scenarios start from real holders or synthetic ones.
+- **World trading goes to the maker directly.**
+  - Crowds trade World's market maker (`JanusXpm…`), which quotes the event markets. The
+    short-lived crypto "Up" markets use another JanusFI program and are not simulated.
+  - DFlow's routing is skipped: its authority co-signs as on mainnet, but its own fees and routes
+    are not run.
+  - The fair price is an input. The maker's quoter does not react to the crowds as it would on
+    mainnet; its on-chain spread, depth and limits do.
   - Split outcomes are not settled.
   - World publishes no IDL; its layout is reverse-engineered.
 - **Closed-source programs.** Futra learns their behaviour from the IDL, mainnet transactions and

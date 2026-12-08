@@ -1,0 +1,92 @@
+{
+  "$schema": "https://unpkg.com/futra/schema/scenario.schema.json",
+  "name": "A long shot catches on: crowds trade a live World market until it resolves",
+  "description": "On 'Alexander Albon wins DC26', the market maker's fair price of YES rises from today's to 25% over 30 days. Early believers buy now and plan to take profit at 5x; latecomers buy once YES has risen 10 points; doubters try to buy NO. Every trade goes through World's market maker program, which mints or burns complete sets through World's own program and fills, partly fills or refuses each one. The market is then settled both ways, ending with YES, and the program pays every winning wallet. Needs network access the first time (getProgramAccounts).",
+  "protocol": "world",
+  "market": "HcibqECNR5kGAJefwtQjdv2fPdPTq68HSxLqxiXyB4vz",
+  "steps": [
+    {
+      "do": "crowd",
+      "name": "early believers",
+      "traders": 20,
+      "side": "YES",
+      "stake": {
+        "min": 10,
+        "max": 50
+      },
+      "exit": {
+        "takeProfit": "400%"
+      }
+    },
+    {
+      "do": "crowd",
+      "name": "latecomers",
+      "traders": 60,
+      "side": "YES",
+      "stake": {
+        "min": 50,
+        "max": 500
+      },
+      "enter": {
+        "when": "+0.1",
+        "over": "5d"
+      }
+    },
+    {
+      "do": "crowd",
+      "name": "doubters",
+      "traders": 20,
+      "side": "NO",
+      "stake": {
+        "min": 100,
+        "max": 1000
+      }
+    },
+    {
+      "do": "path",
+      "to": 0.25,
+      "over": "30d",
+      "every": "1d",
+      "as": "rally"
+    },
+    {
+      "do": "expectCrowd",
+      "crowd": "early believers",
+      "metric": "entered",
+      "min": 1
+    },
+    {
+      "do": "expectMaker",
+      "metric": "pnlIfYes",
+      "max": 0
+    },
+    {
+      "do": "expectSolvent",
+      "outcome": "YES"
+    },
+    {
+      "do": "snapshot",
+      "name": "before resolution"
+    },
+    {
+      "do": "settle",
+      "outcome": "NO",
+      "as": "if NO"
+    },
+    {
+      "do": "restore",
+      "name": "before resolution"
+    },
+    {
+      "do": "settle",
+      "outcome": "YES",
+      "as": "if YES"
+    },
+    {
+      "do": "expectCrowd",
+      "crowd": "early believers",
+      "metric": "pnlUsd",
+      "min": 0
+    }
+  ]
+}

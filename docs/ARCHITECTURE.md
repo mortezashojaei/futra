@@ -95,6 +95,11 @@ Two rules apply to every adapter:
 - **Payouts.** Pushed by the operator, as on mainnet. User settings are created only when the
   program demands them.
 - **Holders.** Read from fork state. `fetchHolders` copies them in once.
+- **The market maker.** `WorldMaker` runs JanusFI's `JanusXpm…` program, which is how users buy on
+  World. Its state account per market is found with `getProgramAccounts` once and kept as a fork
+  label, so snapshots reload offline. Its oracle is treated like Doves: the fair price is written,
+  and the timestamps are re-stamped before every trade, because a stale oracle makes the maker quote
+  1.00. DFlow's router authority, a second signer on every trade, is impersonated.
 
 ## Simulation
 
@@ -110,9 +115,10 @@ if *people* do this?". It is the same machinery with more actors:
 | Randomness | Seeded by the crowd's name (`core/random.ts`, shared with synthetic price paths) | Scenarios stay reproducible: the same file gives the same state hash. |
 | Real positions | `positions` copies mainnet positions in, by address or from recent pool transactions; the keeper watches them like crowd positions | A stress test on today's open interest, without `getProgramAccounts`. |
 
-`PerpsSimulation` (in `simulation/perps.ts`) is protocol-specific; the rules in `simulation/crowd.ts`
-are pure functions and protocol-neutral. A World simulation would reuse them once its buy side is
-forked (see the roadmap).
+`PerpsSimulation` and `WorldSimulation` are protocol-specific; the rules in `simulation/crowd.ts`
+(`CrowdRules`, entries, exits, paths) are pure functions both share. On World there is no keeper:
+each tick crowds sell, then buy, and resolution stays a separate `settle` step. A price path moves
+the maker's fair price of YES, and the report adds what the maker makes under each outcome.
 
 ## Adding a protocol
 
@@ -139,8 +145,8 @@ Ordered by value per effort:
 4. **Surfpool bridge.** Export a snapshot as Surfpool account overrides, so a UI can point at the
    same state.
 5. **MCP server.** Done: `futra mcp`.
-6. **World buy side.** Fork JanusFI and the DFlow route, so scenarios buy positions the way users
-   do. With it, crowds can trade World markets before resolution.
+6. **World buy side.** Done for event markets through the maker (`JanusXpm…`). Left: the
+   crypto "Up" markets' maker (`2DNbzPoc…`), DFlow's own routing, and names for the maker's errors.
 7. **Historical replay.** Only with a real data source, such as Doves `UpdateAgPrice2` history from
    an indexer.
 

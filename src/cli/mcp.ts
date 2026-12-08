@@ -153,7 +153,7 @@ export const TOOLS: Record<string, Tool> = {
   }),
   run_scenario: tool({
     description:
-      'Run a Futra scenario (JSON, see scenario_schema) against the original programs and return every step result, recorded values and the state hash. Scenarios can script single trades, or simulate a market: crowds of traders with entry and exit rules, price paths during which the keeper liquidates what the program accepts, and real mainnet positions; path reports give the pool value, utilisation and liquidations per tick. Give either `scenario` or `path`.',
+      'Run a Futra scenario (JSON, see scenario_schema) against the original programs and return every step result, recorded values and the state hash. Scenarios can script single trades, or simulate a market: crowds of traders with entry and exit rules, price paths during which the keeper liquidates what the program accepts, and real mainnet positions; path reports give the pool value, utilisation and liquidations per tick. World scenarios simulate trading before resolution through the real World market maker: crowds buy and sell YES or NO as its fair price moves, and the report gives fills, refusals and the maker PnL if YES or NO wins. Give either `scenario` or `path`.',
     input: z
       .object({
         scenario: z.record(z.string(), z.unknown()).optional().describe('the scenario itself'),

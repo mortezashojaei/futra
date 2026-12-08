@@ -896,6 +896,244 @@
                 ],
                 "additionalProperties": false,
                 "description": "Assert whether the vault covers every winning token for an outcome (changes nothing)"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "do": {
+                    "type": "string",
+                    "const": "crowd"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "traders": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000
+                  },
+                  "side": {
+                    "type": "string",
+                    "enum": [
+                      "YES",
+                      "NO"
+                    ]
+                  },
+                  "stake": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "max": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          }
+                        },
+                        "required": [
+                          "min",
+                          "max"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ],
+                    "description": "CASH each trader spends buying from the market maker: a number or { min, max }"
+                  },
+                  "enter": {
+                    "description": "Default: everyone buys now",
+                    "type": "object",
+                    "properties": {
+                      "when": {
+                        "description": "Buy once the price of their side has moved this far from now: \"-20%\" waits for a 20% fall, \"+0.1\" for a rise of 0.10",
+                        "type": "string",
+                        "pattern": "^[+-]\\d+(\\.\\d+)?%?$"
+                      },
+                      "over": {
+                        "description": "Spread entries evenly over this long",
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\d+(\\.\\d+)?\\s*[smhd]?$"
+                          }
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "exit": {
+                    "description": "Default: hold to resolution",
+                    "type": "object",
+                    "properties": {
+                      "takeProfit": {
+                        "description": "Sell once the price of their side has risen this far from what they paid",
+                        "type": "string",
+                        "pattern": "^\\d+(\\.\\d+)?%$"
+                      },
+                      "stopLoss": {
+                        "description": "Sell once it has fallen this far",
+                        "type": "string",
+                        "pattern": "^\\d+(\\.\\d+)?%$"
+                      },
+                      "after": {
+                        "description": "Sell after holding this long",
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\d+(\\.\\d+)?\\s*[smhd]?$"
+                          }
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "do",
+                  "name",
+                  "traders",
+                  "side",
+                  "stake"
+                ],
+                "additionalProperties": false,
+                "description": "Add traders who buy one side from World's market maker. They act on the ticks of path steps; the maker's program fills or refuses every trade"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "do": {
+                    "type": "string",
+                    "const": "path"
+                  },
+                  "to": {
+                    "description": "The maker's fair price of YES at the end, between 0 and 1",
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "exclusiveMaximum": 1
+                  },
+                  "change": {
+                    "description": "Or the move from the current fair price: \"+0.2\" or \"+50%\"",
+                    "type": "string",
+                    "pattern": "^[+-]\\d+(\\.\\d+)?%?$"
+                  },
+                  "over": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^\\d+(\\.\\d+)?\\s*[smhd]?$"
+                      }
+                    ],
+                    "description": "Seconds, or a string such as \"90s\", \"15m\", \"8h\", \"2d\""
+                  },
+                  "every": {
+                    "description": "Time between ticks (default: 24 ticks over the path)",
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^\\d+(\\.\\d+)?\\s*[smhd]?$"
+                      }
+                    ]
+                  },
+                  "as": {
+                    "description": "Name to record the path report under (default \"path:1\", \"path:2\", ...)",
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "do",
+                  "over"
+                ],
+                "additionalProperties": false,
+                "description": "Move the maker's fair price of YES in a straight line, tick by tick; at each tick crowds sell, then buy"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "do": {
+                    "type": "string",
+                    "const": "expectCrowd"
+                  },
+                  "crowd": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "metric": {
+                    "type": "string",
+                    "enum": [
+                      "entered",
+                      "holding",
+                      "sold",
+                      "refused",
+                      "pnlUsd"
+                    ]
+                  },
+                  "min": {
+                    "type": "number"
+                  },
+                  "max": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "do",
+                  "crowd",
+                  "metric"
+                ],
+                "additionalProperties": false,
+                "description": "Assert a number about a crowd: how many entered, hold, sold or were refused, or its PnL"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "do": {
+                    "type": "string",
+                    "const": "expectMaker"
+                  },
+                  "metric": {
+                    "type": "string",
+                    "enum": [
+                      "pnlIfYes",
+                      "pnlIfNo",
+                      "cashChange"
+                    ]
+                  },
+                  "min": {
+                    "type": "number"
+                  },
+                  "max": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "do",
+                  "metric"
+                ],
+                "additionalProperties": false,
+                "description": "Assert the market maker's result in this market: its PnL if YES or NO wins, or its CASH change"
               }
             ]
           }
